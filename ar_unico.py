@@ -20,6 +20,7 @@ MODEL_URL = (
 )
 DEFAULT_MODEL_PATH = Path(__file__).parent / "models" / "pose_landmarker_lite.task"
 DEFAULT_SHM_RAW = Path("/dev/shm/ar_frame.raw")
+DEFAULT_SEG_SHM_RAW = Path("/dev/shm/ar_seg.raw")
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 720
 
@@ -312,20 +313,15 @@ def track_pose(
     return best_id, (smoothed_x, smoothed_z)
 
 
-def build_rgba_frame(
-    frame_bgr: np.ndarray,
+def build_cutout_rgba(
+    rgba_full: np.ndarray,
     segmentation_masks: list | None,
     allowed_indices: list[int],
-    acto: int,
     threshold: float,
     feather_px: int,
 ) -> np.ndarray:
-    """Build RGBA frame: full opaque camera in Acto 1, zone-filtered person cutout in Acto 2."""
-    rgba = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGBA)
-    if acto == 1:
-        return rgba
-
-    height, width = frame_bgr.shape[:2]
+    """Build transparent RGBA cutout for the allowed person indices."""
+    height, width = rgba_full.shape[:2]
     if not segmentation_masks or not allowed_indices:
         return np.zeros((height, width, 4), dtype=np.uint8)
 
@@ -349,10 +345,28 @@ def build_rgba_frame(
         alpha_float = binary_mask
 
     alpha = np.clip(alpha_float * 255.0, 0, 255).astype(np.uint8)
+    cutout = rgba_full.copy()
     # Zero out RGB on transparent pixels to avoid color halos in Godot.
-    rgba[alpha == 0, :3] = 0
-    rgba[:, :, 3] = alpha
-    return rgba
+    cutout[alpha == 0, :3] = 0
+    cutout[:, :, 3] = alpha
+    return cutout
+
+
+def build_rgba_frame(
+    frame_bgr: np.ndarray,
+    segmentation_masks: list | None,
+    allowed_indices: list[int],
+    acto: int,
+    threshold: float,
+    feather_px: int,
+) -> np.ndarray:
+    """Build RGBA frame: full opaque camera in Acto 1, zone-filtered person cutout in Acto 2."""
+    rgba = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGBA)
+    if acto == 1:
+        return rgba
+    return build_cutout_rgba(
+        rgba, segmentation_masks, allowed_indices, threshold, feather_px
+    )
 
 
 def write_shm_frame(rgba: np.ndarray, shm_raw: Path, shm_tmp: Path) -> None:
@@ -547,6 +561,10 @@ def run(args: argparse.Namespace) -> int:
 
     shm_raw: Path | None = None if args.no_shm else args.shm_path
     shm_tmp: Path | None = shm_raw.with_suffix(".tmp") if shm_raw is not None else None
+    seg_shm_raw: Path | None = None if args.no_seg_shm else args.seg_shm_path
+    seg_shm_tmp: Path | None = (
+        seg_shm_raw.with_suffix(".tmp") if seg_shm_raw is not None else None
+    )
 
     ui = CalibrationUIState(
         args.width,
@@ -568,6 +586,8 @@ def run(args: argparse.Namespace) -> int:
     print(f"Enviando {args.udp_format.upper()} UDP a {godot_addr[0]}:{godot_addr[1]}")
     if shm_raw is not None:
         print(f"Escribiendo {args.width}x{args.height} RGBA limpio en {shm_raw}")
+    if seg_shm_raw is not None:
+        print(f"Escribiendo {args.width}x{args.height} RGBA segmentado (Sprite3D) en {seg_shm_raw}")
     if not args.headless:
         print("Teclas UI: [H] mostrar/ocultar UI | [A] alternar Acto 1/2 | [1-5] estado sim | [Q/ESC] salir")
 
@@ -582,6 +602,8 @@ def run(args: argparse.Namespace) -> int:
 
                 # Frame limpio para MediaPipe y /dev/shm (sin UI encima).
                 clean_frame = cv2.resize(frame, (args.width, args.height))
+                if not args.no_flip:
+                    clean_frame = cv2.flip(clean_frame, 1)
                 rgb = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGB)
                 mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
@@ -680,16 +702,28 @@ def run(args: argparse.Namespace) -> int:
                         }
                     )
 
-                if shm_raw is not None and shm_tmp is not None:
-                    rgba = build_rgba_frame(
-                        frame_bgr=clean_frame,
-                        segmentation_masks=result.segmentation_masks,
-                        allowed_indices=in_zone_indices,
-                        acto=ui.acto,
-                        threshold=args.threshold,
-                        feather_px=args.feather,
+                if (shm_raw is not None and shm_tmp is not None) or (
+                    seg_shm_raw is not None and seg_shm_tmp is not None
+                ):
+                    rgba_full = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGBA)
+                    need_cutout = (ui.acto == 2) or (seg_shm_raw is not None)
+                    rgba_cutout = (
+                        build_cutout_rgba(
+                            rgba_full=rgba_full,
+                            segmentation_masks=result.segmentation_masks,
+                            allowed_indices=in_zone_indices,
+                            threshold=args.threshold,
+                            feather_px=args.feather,
+                        )
+                        if need_cutout
+                        else None
                     )
-                    write_shm_frame(rgba, shm_raw, shm_tmp)
+                    if shm_raw is not None and shm_tmp is not None:
+                        out_frame = rgba_full if ui.acto == 1 else rgba_cutout
+                        if out_frame is not None:
+                            write_shm_frame(out_frame, shm_raw, shm_tmp)
+                    if seg_shm_raw is not None and seg_shm_tmp is not None and rgba_cutout is not None:
+                        write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
 
                 send_udp_payload(
                     send_sock, godot_addr, ui.acto, poses_payload, args.udp_format
@@ -736,6 +770,10 @@ def run(args: argparse.Namespace) -> int:
             shm_tmp.unlink(missing_ok=True)
         if shm_raw is not None:
             shm_raw.unlink(missing_ok=True)
+        if seg_shm_tmp is not None:
+            seg_shm_tmp.unlink(missing_ok=True)
+        if seg_shm_raw is not None:
+            seg_shm_raw.unlink(missing_ok=True)
 
     return 0
 
@@ -753,6 +791,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--feather", type=int, default=3, help="Suavizado de bordes en píxeles (0 desactiva, por defecto 3).")
     parser.add_argument("--shm-path", type=Path, default=DEFAULT_SHM_RAW, help=f"Ruta en /dev/shm (por defecto {DEFAULT_SHM_RAW}).")
     parser.add_argument("--no-shm", action="store_true", help="Desactiva la escritura en /dev/shm.")
+    parser.add_argument("--seg-shm-path", type=Path, default=DEFAULT_SEG_SHM_RAW, help=f"Ruta en /dev/shm para el recorte Sprite3D siempre activo (por defecto {DEFAULT_SEG_SHM_RAW}).")
+    parser.add_argument("--no-seg-shm", action="store_true", help="Desactiva la escritura del recorte segmentado en /dev/shm/ar_seg.raw.")
+    parser.add_argument("--no-flip", action="store_true", help="Desactiva el espejo horizontal de la cámara.")
     parser.add_argument("--no-zone-filter", action="store_true", help="Desactiva el filtro de área de activación y segmenta a todas las personas.")
     parser.add_argument("--headless", action="store_true", help="Ejecuta sin ventana de calibración OpenCV.")
     parser.add_argument("--godot-ip", default=DEFAULT_GODOT_IP, help=f"IP destino de Godot (por defecto {DEFAULT_GODOT_IP}).")

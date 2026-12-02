@@ -6,10 +6,12 @@ Unifica la calibración de zona y tracking de `body-tracking` con la salida RGBA
 
 1. **Acto 1 (por defecto)**:
    - Escribe la **cámara completa limpia** (sin UI ni dibujos de calibración) en `/dev/shm/ar_frame.raw` (`1280x720` RGBA, Alfa = `255`).
+   - Escribe en paralelo la **silueta segmentada** (fondo transparente) en `/dev/shm/ar_seg.raw` para que Godot pueda superponerla como `Sprite3D` en el mundo 3D y permitir que el Perro Chiribaya pase por detrás y por delante de las personas.
    - Detecta personas, mapea el punto medio de sus pies al cuadrado `0–100%` mediante homografía y envía sus datos por UDP a Godot.
 2. **Acto 2**:
    - **Segmenta únicamente a las personas cuyo punto medio de los pies esté dentro del trapecio calibrado** (`in_zone == True`).
-   - Si no hay nadie dentro de la zona, escribe un frame completamente transparente en `/dev/shm/ar_frame.raw`.
+   - Escribe el recorte tanto en `/dev/shm/ar_frame.raw` como en `/dev/shm/ar_seg.raw` (desactivable con `--no-seg-shm`).
+   - Si no hay nadie dentro de la zona, escribe un frame completamente transparente.
 
 ## Interfaz de calibración (ventana OpenCV)
 

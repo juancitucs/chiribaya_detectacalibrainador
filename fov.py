@@ -1,6 +1,11 @@
+import json
 import math
+import socket
 import cv2
 import numpy as np
+
+GODOT_CALIB_IP = "127.0.0.1"
+GODOT_CALIB_PORT = 9997
 
 entrada = (
     input("Medidas del rectangulo en metros (ancho largo, ej: 2.0 1.5): ")
@@ -114,23 +119,39 @@ def calcular_godot(pts_px, f_px):
 
 
 cap = cv2.VideoCapture(0)
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 cv2.namedWindow("Calibrador Godot")
 cv2.setMouseCallback("Calibrador Godot", mouse_cb)
 
 hw, hd = ANCHO_M / 2.0, LARGO_M / 2.0
 pts_plano = np.array([[-hw, hd], [hw, hd], [hw, -hd], [-hw, -hd]], dtype=np.float64)
 
+
+def enviar_a_godot(datos):
+    if datos is None:
+        return
+    p, r = datos["pos"], datos["rot"]
+    payload = json.dumps({
+        "fov": round(float(datos["fov"]), 4),
+        "pos": [round(float(p[0]), 4), round(float(p[1]), 4), round(float(p[2]), 4)],
+        "rot": [round(float(r[0]), 4), round(float(r[1]), 4), round(float(r[2]), 4)],
+        "zone_size": [ANCHO_M, LARGO_M],
+    }).encode("utf-8")
+    sock.sendto(payload, (GODOT_CALIB_IP, GODOT_CALIB_PORT))
+
+
 while cap.isOpened():
     ret, frame = cap.read()
     if not ret:
         break
-    frame = cv2.resize(frame, (W, H))
+    frame = cv2.flip(cv2.resize(frame, (W, H)), 1)
 
     if len(puntos) == 4 and recalcular:
         pts_np = np.array(puntos, dtype=np.float64)
         if focal_px is None:
             focal_px = estimar_focal(pts_plano, pts_np)
         datos_godot = calcular_godot(pts_np, focal_px)
+        enviar_a_godot(datos_godot)
         recalcular = False
 
     if datos_godot is not None:
@@ -149,7 +170,7 @@ while cap.isOpened():
             f"FOV (Keep Height): {fov:.2f}",
             f"Position (m): X={p[0]:.3f} | Y(Altura)={p[1]:.3f} | Z={p[2]:.3f}",
             f"Rotation (deg): X={r[0]:.2f} | Y={r[1]:.2f} | Z={r[2]:.2f}",
-            "Arrastra puntos | +/- FOV | R reiniciar | Q salir",
+            "Arrastra puntos | +/- FOV | S enviar | R reiniciar | Q salir",
         ]
         for idx, txt in enumerate(lineas):
             color = (0, 255, 180) if idx < 3 else (200, 200, 200)
@@ -199,6 +220,15 @@ while cap.isOpened():
     elif key == ord("-") and focal_px is not None:
         focal_px *= 0.98
         recalcular = True
+    elif key in (ord("s"), ord("S")) and datos_godot is not None:
+        enviar_a_godot(datos_godot)
+        p, r, fov = datos_godot["pos"], datos_godot["rot"], datos_godot["fov"]
+        print(
+            f"[fov.py -> Godot] fov={fov:.3f} | "
+            f"pos=Vector3({p[0]:.4f}, {p[1]:.4f}, {p[2]:.4f}) | "
+            f"rot=Vector3({r[0]:.3f}, {r[1]:.3f}, {r[2]:.3f})"
+        )
 
+sock.close()
 cap.release()
 cv2.destroyAllWindows()
