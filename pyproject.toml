@@ -1,0 +1,10 @@
+[project]
+name = "ar-unificado"
+version = "0.1.0"
+description = "Script unificado de PoseLandmarker + segmentación en /dev/shm + UDP no bloqueante para Godot"
+requires-python = ">=3.12"
+dependencies = [
+    "mediapipe>=1.2.3",
+    "opencv-python>=4.8.0",
+    "numpy>=1.24.0",
+]
