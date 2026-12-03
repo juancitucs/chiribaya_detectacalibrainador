@@ -119,6 +119,7 @@ class UIButton:
     y1: int
     x2: int
     y2: int
+    requires_ui: bool = False
 
     def contains(self, x: int, y: int) -> bool:
         return self.x1 <= x <= self.x2 and self.y1 <= y <= self.y2
@@ -315,7 +316,7 @@ class UnifiedARState:
         zone_length_m: float = DEFAULT_ZONE_LENGTH_M,
         initial_acto: int = 1,
         zone_filter: bool = True,
-        start_empty_calib: bool = False,
+        start_empty_calib: bool = True,
     ) -> None:
         self.width = width
         self.height = height
@@ -329,6 +330,10 @@ class UnifiedARState:
         self.points: list[list[float]] = []
         self.h_matrix: np.ndarray | None = None
         self.dragging_point = -1
+        self.hover_pos: tuple[int, int] | None = None
+
+        self.editing_field: str | None = None
+        self.edit_buffer: str = ""
 
         self.focal_px: float | None = None
         self.focal_manual = False
@@ -346,9 +351,11 @@ class UnifiedARState:
         self.buttons = self._build_buttons()
         if not start_empty_calib:
             self.reset_default_points()
+        else:
+            self.set_status("Picker activo: clic en 4 esquinas del rectangulo en el suelo")
 
     def _build_buttons(self) -> list[UIButton]:
-        """Lay out top toolbar buttons so they fit cleanly left of the minimap."""
+        """Lay out top toolbar and bottom zone-size buttons."""
         specs = [
             ("toggle_ui", 78),
             ("toggle_acto", 226),
@@ -371,6 +378,22 @@ class UnifiedARState:
                 y += btn_h + 6
             buttons.append(UIButton(action, x, y, x + btn_w, y + btn_h))
             x += btn_w + gap
+
+        # Bottom-left panel size controls (requires_ui=True)
+        panel_x0 = 10
+        panel_y0 = self.height - 132 - 10
+        row_y1 = panel_y0 + 8
+        row_y2 = row_y1 + 28
+        buttons.extend(
+            [
+                UIButton("edit_width", panel_x0 + 10, row_y1, panel_x0 + 168, row_y2, True),
+                UIButton("width_down", panel_x0 + 174, row_y1, panel_x0 + 206, row_y2, True),
+                UIButton("width_up", panel_x0 + 210, row_y1, panel_x0 + 242, row_y2, True),
+                UIButton("edit_length", panel_x0 + 258, row_y1, panel_x0 + 416, row_y2, True),
+                UIButton("length_down", panel_x0 + 422, row_y1, panel_x0 + 454, row_y2, True),
+                UIButton("length_up", panel_x0 + 458, row_y1, panel_x0 + 490, row_y2, True),
+            ]
+        )
         return buttons
 
     def set_status(self, msg: str) -> None:
@@ -449,6 +472,75 @@ class UnifiedARState:
         self.focal_px = None
         self.recalculate_calibration()
         self.set_status("FOV re-estimado automaticamente")
+
+    def set_zone_size(self, width_m: float, length_m: float) -> None:
+        """Update physical rectangle dimensions (meters) and recompute calibration."""
+        self.zone_width_m = round(float(np.clip(width_m, 0.2, 50.0)), 3)
+        self.zone_length_m = round(float(np.clip(length_m, 0.2, 50.0)), 3)
+        self.pts_plane = build_zone_plane(self.zone_width_m, self.zone_length_m)
+        if len(self.points) == 4:
+            self.recalculate_calibration()
+        else:
+            self.calib_dirty = True
+        self.set_status(
+            f"Medidas actualizadas: Ancho={self.zone_width_m:.2f}m x Largo={self.zone_length_m:.2f}m"
+        )
+
+    def adjust_zone_size(self, dw: float, dl: float) -> None:
+        self.set_zone_size(self.zone_width_m + dw, self.zone_length_m + dl)
+
+    def start_edit_field(self, field: str) -> None:
+        """Begin inline numeric editing in the OpenCV UI for 'width' or 'length'."""
+        self.editing_field = field
+        val = self.zone_width_m if field == "width" else self.zone_length_m
+        self.edit_buffer = f"{val:.2f}".rstrip("0").rstrip(".") or "1"
+        label = "ANCHO" if field == "width" else "LARGO"
+        self.set_status(f"Editando {label}: escribe valor y pulsa ENTER (ESC cancela)")
+
+    def handle_edit_key(self, key: int) -> bool:
+        """Process a keystroke while inline size editing is active. Returns True if consumed."""
+        if self.editing_field is None:
+            return False
+
+        if key == 27:  # ESC cancels editing
+            self.editing_field = None
+            self.edit_buffer = ""
+            self.set_status("Edicion cancelada")
+            return True
+
+        if key in (10, 13):  # ENTER commits editing
+            try:
+                val = float(self.edit_buffer.replace(",", "."))
+                if val <= 0.0:
+                    raise ValueError
+            except ValueError:
+                self.set_status("Valor invalido (usa un numero > 0)")
+                self.editing_field = None
+                self.edit_buffer = ""
+                return True
+
+            if self.editing_field == "width":
+                self.set_zone_size(val, self.zone_length_m)
+            else:
+                self.set_zone_size(self.zone_width_m, val)
+            self.editing_field = None
+            self.edit_buffer = ""
+            return True
+
+        if key in (8, 127):  # Backspace
+            self.edit_buffer = self.edit_buffer[:-1]
+            return True
+
+        ch = chr(key) if 32 <= key <= 126 else ""
+        if ch.isdigit():
+            if len(self.edit_buffer) < 8:
+                self.edit_buffer += ch
+            return True
+        if ch in (".", ",") and "." not in self.edit_buffer:
+            self.edit_buffer = (self.edit_buffer or "0") + "."
+            return True
+
+        return True
 
     def request_send_calibration(self) -> None:
         if self.calib_data is None:
@@ -554,13 +646,29 @@ class UnifiedARState:
             self.adjust_focal(1.02)
         elif action == "fov_auto":
             self.reset_auto_focal()
+        elif action == "edit_width":
+            self.start_edit_field("width")
+        elif action == "width_down":
+            self.adjust_zone_size(-0.1, 0.0)
+        elif action == "width_up":
+            self.adjust_zone_size(0.1, 0.0)
+        elif action == "edit_length":
+            self.start_edit_field("length")
+        elif action == "length_down":
+            self.adjust_zone_size(0.0, -0.1)
+        elif action == "length_up":
+            self.adjust_zone_size(0.0, 0.1)
 
     def on_mouse(self, event: int, x: int, y: int, _flags: int, _param: object) -> None:
         if event == cv2.EVENT_LBUTTONDOWN:
             for btn in self.buttons:
-                if btn.contains(x, y):
+                if btn.contains(x, y) and (not btn.requires_ui or self.show_interface):
                     self._handle_button_click(btn.action)
                     return
+
+            if self.editing_field is not None:
+                self.editing_field = None
+                self.edit_buffer = ""
 
             if len(self.points) < 4:
                 cx = float(np.clip(x, 0, self.width - 1))
@@ -593,6 +701,7 @@ class UnifiedARState:
                 self.create_simulated(pct_x, pct_z)
 
         elif event == cv2.EVENT_MOUSEMOVE:
+            self.hover_pos = (x, y)
             if self.dragging_simulated_pid >= 0:
                 map_coords = self.pixel_to_map(float(x), float(y))
                 if (
@@ -985,12 +1094,32 @@ def _draw_toolbar(frame: np.ndarray, ui: UnifiedARState) -> None:
         elif btn.action == "fov_auto":
             color = (45, 120, 45) if not ui.focal_manual else (110, 90, 40)
             _draw_button(frame, btn, "AUTO", color)
+        elif btn.action == "edit_width":
+            if ui.editing_field == "width":
+                label = f"Ancho: {ui.edit_buffer}_"
+                _draw_button(frame, btn, label, (30, 95, 140), (0, 255, 255))
+            else:
+                _draw_button(frame, btn, f"Ancho: {ui.zone_width_m:.2f}m", (45, 70, 90), (140, 210, 255))
+        elif btn.action == "width_down":
+            _draw_button(frame, btn, "-", (65, 65, 85))
+        elif btn.action == "width_up":
+            _draw_button(frame, btn, "+", (65, 65, 85))
+        elif btn.action == "edit_length":
+            if ui.editing_field == "length":
+                label = f"Largo: {ui.edit_buffer}_"
+                _draw_button(frame, btn, label, (30, 95, 140), (0, 255, 255))
+            else:
+                _draw_button(frame, btn, f"Largo: {ui.zone_length_m:.2f}m", (45, 70, 90), (140, 210, 255))
+        elif btn.action == "length_down":
+            _draw_button(frame, btn, "-", (65, 65, 85))
+        elif btn.action == "length_up":
+            _draw_button(frame, btn, "+", (65, 65, 85))
 
 
 def _draw_telemetry_panel(frame: np.ndarray, ui: UnifiedARState) -> None:
     h, w = frame.shape[:2]
-    panel_w = min(650, w - 20)
-    panel_h = 96
+    panel_w = min(690, w - 20)
+    panel_h = 132
     x0, y0 = 10, h - panel_h - 10
     x1, y1 = x0 + panel_w, y0 + panel_h
 
@@ -998,6 +1127,17 @@ def _draw_telemetry_panel(frame: np.ndarray, ui: UnifiedARState) -> None:
     cv2.rectangle(overlay, (x0, y0), (x1, y1), (0, 0, 0), -1)
     cv2.addWeighted(overlay, 0.65, frame, 0.35, 0, frame)
     cv2.rectangle(frame, (x0, y0), (x1, y1), (90, 90, 90), 1)
+
+    cv2.putText(
+        frame,
+        "(clic o [W]/[L] editar)" if ui.editing_field is None else "ENTER guarda | ESC cancela",
+        (x0 + 498, y0 + 27),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.42,
+        (0, 255, 255) if ui.editing_field is not None else (180, 215, 235),
+        1,
+        cv2.LINE_AA,
+    )
 
     if ui.calib_data is not None:
         pos = ui.calib_data["pos"]
@@ -1019,16 +1159,16 @@ def _draw_telemetry_panel(frame: np.ndarray, ui: UnifiedARState) -> None:
             send_status = f"ENVIADA a Godot (#{ui.calib_sent_count})"
             status_color = (80, 255, 140)
     else:
-        line1 = f"Marca 4 esquinas ({len(ui.points)}/4) para calcular FOV, Pos y Rot"
+        line1 = f"Picker activo ({len(ui.points)}/4 esquinas) | Zona: {ui.zone_width_m:.2f}m x {ui.zone_length_m:.2f}m"
         send_status = "Calibracion pendiente"
         status_color = (0, 200, 255)
 
     line2 = f"Zona: {ui.zone_width_m:.2f}m x {ui.zone_length_m:.2f}m | {send_status}"
-    line3 = "[S] Enviar | [R] Recalibrar | [T] Defecto | [+/-] FOV | [A] Acto | [H] UI | [Q] Salir"
+    line3 = "[S] Enviar | [R] Picker 4 pts | [T] Defecto | [W/L] Tam | [+/-] FOV | [A] Acto | [H] UI | [Q] Salir"
 
-    cv2.putText(frame, line1, (x0 + 10, y0 + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 255, 190), 1, cv2.LINE_AA)
-    cv2.putText(frame, line2, (x0 + 10, y0 + 52), cv2.FONT_HERSHEY_SIMPLEX, 0.48, status_color, 1, cv2.LINE_AA)
-    cv2.putText(frame, line3, (x0 + 10, y0 + 79), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (205, 205, 205), 1, cv2.LINE_AA)
+    cv2.putText(frame, line1, (x0 + 10, y0 + 60), cv2.FONT_HERSHEY_SIMPLEX, 0.47, (0, 255, 190), 1, cv2.LINE_AA)
+    cv2.putText(frame, line2, (x0 + 10, y0 + 88), cv2.FONT_HERSHEY_SIMPLEX, 0.47, status_color, 1, cv2.LINE_AA)
+    cv2.putText(frame, line3, (x0 + 10, y0 + 115), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (205, 205, 205), 1, cv2.LINE_AA)
 
 
 def draw_calibration_ui(
@@ -1036,7 +1176,7 @@ def draw_calibration_ui(
     minimap: np.ndarray,
     ui: UnifiedARState,
 ) -> None:
-    """Draw 3D calibration box, floor trapezoid, minimap, simulated persons, and toolbar."""
+    """Draw 3D calibration box, interactive picker preview, minimap, simulated persons, and toolbar."""
     h, w = display_frame.shape[:2]
 
     if ui.show_interface:
@@ -1060,20 +1200,57 @@ def draw_calibration_ui(
         else:
             next_idx = len(ui.points)
             banner = (
-                f"Clic esquina {next_idx + 1}/4 ({CORNER_LABELS[next_idx]}) "
-                "- o pulsa [T] para trapecio por defecto"
+                f"PICKER: Clic esquina {next_idx + 1}/4 ({CORNER_LABELS[next_idx]}) "
+                f"| Ancho={ui.zone_width_m:.2f}m Largo={ui.zone_length_m:.2f}m | [T] Defecto"
             )
-            cv2.rectangle(display_frame, (10, 52), (min(w - 240, 760), 86), (0, 0, 0), -1)
+            cv2.rectangle(display_frame, (10, 52), (min(w - 240, 820), 86), (0, 0, 0), -1)
+            cv2.rectangle(display_frame, (10, 52), (min(w - 240, 820), 86), (0, 200, 255), 1)
             cv2.putText(
                 display_frame,
                 banner,
                 (18, 75),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.55,
+                0.52,
                 (0, 255, 255),
                 1,
                 cv2.LINE_AA,
             )
+
+            # Draw placed picker edges and live preview to hovered cursor
+            placed_int = [(int(p[0]), int(p[1])) for p in ui.points]
+            for i in range(len(placed_int) - 1):
+                cv2.line(display_frame, placed_int[i], placed_int[i + 1], (0, 255, 255), 2, cv2.LINE_AA)
+
+            if ui.hover_pos is not None:
+                hx, hy = ui.hover_pos
+                over_button = any(
+                    btn.contains(hx, hy) and (not btn.requires_ui or ui.show_interface)
+                    for btn in ui.buttons
+                )
+                if not over_button and 0 <= hx < w and 0 <= hy < h:
+                    if placed_int:
+                        cv2.line(display_frame, placed_int[-1], (hx, hy), (255, 255, 0), 1, cv2.LINE_AA)
+                    if len(placed_int) == 3:
+                        cv2.line(display_frame, (hx, hy), placed_int[0], (255, 255, 0), 1, cv2.LINE_AA)
+                    cv2.drawMarker(
+                        display_frame,
+                        (hx, hy),
+                        (0, 255, 255),
+                        cv2.MARKER_CROSS,
+                        18,
+                        1,
+                        cv2.LINE_AA,
+                    )
+                    cv2.putText(
+                        display_frame,
+                        f"{next_idx + 1}:{CORNER_LABELS[next_idx]}",
+                        (hx + 12, hy - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.48,
+                        (0, 255, 255),
+                        1,
+                        cv2.LINE_AA,
+                    )
 
         for i, pt in enumerate(ui.points):
             pt_tuple = (int(pt[0]), int(pt[1]))
@@ -1167,21 +1344,44 @@ def send_udp_payload(
     send_sock.sendto(packet, godot_addr)
 
 
-def run(args: argparse.Namespace) -> int:
-    zone_width_m = args.zone_width
-    zone_length_m = args.zone_length
-    if args.ask_zone:
-        raw = (
-            input(
-                f"Medidas del rectangulo en metros (ancho largo, Enter={zone_width_m} {zone_length_m}): "
+def prompt_zone_size(default_w: float, default_l: float) -> tuple[float, float]:
+    """Prompt in console for rectangle width and length in meters (with safe defaults)."""
+    while True:
+        try:
+            raw_line = input(
+                f"Medidas del rectangulo en metros (ancho largo, ej: 2.0 1.5 | Enter={default_w:.2f} {default_l:.2f}): "
             )
-            .replace(",", " ")
-            .split()
-        )
-        if len(raw) >= 1:
-            zone_width_m = float(raw[0])
-        if len(raw) >= 2:
-            zone_length_m = float(raw[1])
+        except EOFError:
+            return default_w, default_l
+
+        tokens = raw_line.replace(",", " ").split()
+        if not tokens:
+            return default_w, default_l
+        try:
+            w = float(tokens[0])
+            length = float(tokens[1]) if len(tokens) >= 2 else w
+            if w <= 0.0 or length <= 0.0:
+                raise ValueError
+            return float(np.clip(w, 0.2, 50.0)), float(np.clip(length, 0.2, 50.0))
+        except ValueError:
+            print("Entrada invalida. Ingresa uno o dos numeros positivos (ej: 2.0 1.5).")
+
+
+def run(args: argparse.Namespace) -> int:
+    zone_width_m = (
+        args.zone_width if args.zone_width is not None else DEFAULT_ZONE_WIDTH_M
+    )
+    zone_length_m = (
+        args.zone_length if args.zone_length is not None else DEFAULT_ZONE_LENGTH_M
+    )
+    should_ask = (
+        not args.no_ask_zone
+        and not args.headless
+        and args.zone_width is None
+        and args.zone_length is None
+    )
+    if should_ask:
+        zone_width_m, zone_length_m = prompt_zone_size(zone_width_m, zone_length_m)
 
     model_path = ensure_model(args.model)
 
@@ -1226,7 +1426,7 @@ def run(args: argparse.Namespace) -> int:
         zone_length_m=zone_length_m,
         initial_acto=args.acto,
         zone_filter=not args.no_zone_filter,
-        start_empty_calib=args.empty_calib,
+        start_empty_calib=not args.default_calib,
     )
     window_name = "AR Fusionado - Calibracion y Deteccion"
     if not args.headless:
@@ -1430,6 +1630,8 @@ def run(args: argparse.Namespace) -> int:
                     cv2.imshow(window_name, display_frame)
 
                     key = cv2.waitKey(1) & 0xFF
+                    if key != 255 and ui.handle_edit_key(key):
+                        continue
                     if key in (27, ord("q"), ord("Q")):
                         break
                     elif key in (ord("h"), ord("H")):
@@ -1448,6 +1650,10 @@ def run(args: argparse.Namespace) -> int:
                     elif key in (ord("t"), ord("T")):
                         ui.reset_default_points()
                         ui.set_status("Trapecio restaurado a valores por defecto")
+                    elif key in (ord("w"), ord("W")):
+                        ui.start_edit_field("width")
+                    elif key in (ord("l"), ord("L")):
+                        ui.start_edit_field("length")
                     elif key in (ord("f"), ord("F")):
                         ui.reset_auto_focal()
                     elif key in (ord("+"), ord("=")):
@@ -1528,24 +1734,24 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--zone-width",
         type=float,
-        default=DEFAULT_ZONE_WIDTH_M,
+        default=None,
         help=f"Ancho fisico del rectangulo en metros (por defecto {DEFAULT_ZONE_WIDTH_M}).",
     )
     parser.add_argument(
         "--zone-length",
         type=float,
-        default=DEFAULT_ZONE_LENGTH_M,
+        default=None,
         help=f"Largo fisico del rectangulo en metros (por defecto {DEFAULT_ZONE_LENGTH_M}).",
     )
     parser.add_argument(
-        "--ask-zone",
+        "--no-ask-zone",
         action="store_true",
-        help="Solicitar medidas del rectangulo por consola al iniciar.",
+        help="No solicitar medidas del rectangulo por consola al iniciar.",
     )
     parser.add_argument(
-        "--empty-calib",
+        "--default-calib",
         action="store_true",
-        help="Iniciar sin puntos predefinidos para marcar las 4 esquinas manualmente.",
+        help="Iniciar con el trapecio por defecto en vez del picker interactivo.",
     )
     parser.add_argument(
         "--auto-send-calib",
