@@ -21,6 +21,9 @@ MODEL_URL = (
 DEFAULT_MODEL_PATH = Path(__file__).parent / "models" / "pose_landmarker_lite.task"
 DEFAULT_SHM_RAW = Path("/dev/shm/ar_frame.raw")
 DEFAULT_SEG_SHM_RAW = Path("/dev/shm/ar_seg.raw")
+DEFAULT_PERSON_SHM_RAW = Path("/dev/shm/ar_person.raw")
+PERSON_CANVAS = 512
+PERSON_MARGIN = 0.96
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 720
 
@@ -376,6 +379,61 @@ def write_shm_frame(rgba: np.ndarray, shm_raw: Path, shm_tmp: Path) -> None:
     os.replace(shm_tmp, shm_raw)
 
 
+def build_person_canvas(
+    rgba_cutout: np.ndarray,
+    canvas_size: int = PERSON_CANVAS,
+    margin: float = PERSON_MARGIN,
+) -> tuple[np.ndarray, dict]:
+    """Tight-crop the segmented person into a fixed square canvas for Acto 2.
+
+    The person is scaled preserving aspect, centered horizontally and pasted
+    with the feet on the bottom edge. Returns the canvas plus the metadata Godot
+    needs to size the Sprite3D: fill = person height / canvas_size and
+    aspect = width / height of the scaled crop.
+    """
+    canvas = np.zeros((canvas_size, canvas_size, 4), dtype=np.uint8)
+    alpha = rgba_cutout[:, :, 3]
+    ys, xs = np.nonzero(alpha > 8)
+    if ys.size == 0:
+        return canvas, {"visible": False, "fill": 0.0, "aspect": 0.0}
+
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    crop = rgba_cutout[y0:y1, x0:x1]
+    crop_h, crop_w = crop.shape[:2]
+
+    scale = min(
+        canvas_size * margin / float(crop_w),
+        canvas_size * margin / float(crop_h),
+    )
+    new_w = max(1, int(round(crop_w * scale)))
+    new_h = max(1, int(round(crop_h * scale)))
+
+    # Resize premultiplied so the feathered edges don't get dark fringes.
+    rgb = crop[:, :, :3].astype(np.float32)
+    a = crop[:, :, 3:4].astype(np.float32) / 255.0
+    prem = cv2.resize(rgb * a, (new_w, new_h), interpolation=cv2.INTER_AREA)
+    a_small = cv2.resize(a, (new_w, new_h), interpolation=cv2.INTER_AREA)
+    if a_small.ndim == 2:
+        a_small = a_small[:, :, None]
+    rgb_small = prem / np.maximum(a_small, 1e-6)
+    rgba_small = np.concatenate(
+        [np.clip(rgb_small, 0, 255), np.clip(a_small * 255.0, 0, 255)],
+        axis=2,
+    ).astype(np.uint8)
+
+    px = (canvas_size - new_w) // 2
+    py = canvas_size - new_h
+    canvas[py : py + new_h, px : px + new_w] = rgba_small
+
+    meta = {
+        "visible": True,
+        "fill": round(new_h / float(canvas_size), 4),
+        "aspect": round(new_w / float(new_h), 4),
+    }
+    return canvas, meta
+
+
 def poll_udp_acto(recv_sock: socket.socket, current_acto: int) -> int:
     """Read all pending non-blocking UDP commands and return the updated act (1 or 2)."""
     acto = current_acto
@@ -524,6 +582,7 @@ def send_udp_payload(
     acto: int,
     poses_payload: list[dict],
     udp_format: str,
+    person_meta: dict | None = None,
 ) -> None:
     if udp_format == "binary":
         for pose in poses_payload:
@@ -537,8 +596,11 @@ def send_udp_payload(
                 )
         return
 
+    payload: dict = {"acto": acto, "poses": poses_payload}
+    if acto == 2 and person_meta is not None:
+        payload["person"] = person_meta
     packet = json.dumps(
-        {"acto": acto, "poses": poses_payload},
+        payload,
         separators=(",", ":"),
     ).encode("utf-8")
     send_sock.sendto(packet, godot_addr)
@@ -565,6 +627,12 @@ def run(args: argparse.Namespace) -> int:
     seg_shm_tmp: Path | None = (
         seg_shm_raw.with_suffix(".tmp") if seg_shm_raw is not None else None
     )
+    person_shm_raw: Path | None = (
+        None if args.no_person_shm else args.person_shm_path
+    )
+    person_shm_tmp: Path | None = (
+        person_shm_raw.with_suffix(".tmp") if person_shm_raw is not None else None
+    )
 
     ui = CalibrationUIState(
         args.width,
@@ -588,6 +656,8 @@ def run(args: argparse.Namespace) -> int:
         print(f"Escribiendo {args.width}x{args.height} RGBA limpio en {shm_raw}")
     if seg_shm_raw is not None:
         print(f"Escribiendo {args.width}x{args.height} RGBA segmentado (Sprite3D) en {seg_shm_raw}")
+    if person_shm_raw is not None:
+        print(f"Escribiendo {PERSON_CANVAS}x{PERSON_CANVAS} RGBA recorte Acto 2 en {person_shm_raw}")
     if not args.headless:
         print("Teclas UI: [H] mostrar/ocultar UI | [A] alternar Acto 1/2 | [1-5] estado sim | [Q/ESC] salir")
 
@@ -702,11 +772,18 @@ def run(args: argparse.Namespace) -> int:
                         }
                     )
 
-                if (shm_raw is not None and shm_tmp is not None) or (
-                    seg_shm_raw is not None and seg_shm_tmp is not None
+                person_meta: dict | None = None
+                if (
+                    (shm_raw is not None and shm_tmp is not None)
+                    or (seg_shm_raw is not None and seg_shm_tmp is not None)
+                    or (person_shm_raw is not None and person_shm_tmp is not None)
                 ):
                     rgba_full = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGBA)
-                    need_cutout = (ui.acto == 2) or (seg_shm_raw is not None)
+                    need_cutout = (
+                        (ui.acto == 2)
+                        or (seg_shm_raw is not None)
+                        or (person_shm_raw is not None)
+                    )
                     rgba_cutout = (
                         build_cutout_rgba(
                             rgba_full=rgba_full,
@@ -724,9 +801,18 @@ def run(args: argparse.Namespace) -> int:
                             write_shm_frame(out_frame, shm_raw, shm_tmp)
                     if seg_shm_raw is not None and seg_shm_tmp is not None and rgba_cutout is not None:
                         write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
+                    if ui.acto == 2 and rgba_cutout is not None:
+                        canvas, person_meta = build_person_canvas(rgba_cutout)
+                        if person_shm_raw is not None and person_shm_tmp is not None:
+                            write_shm_frame(canvas, person_shm_raw, person_shm_tmp)
 
                 send_udp_payload(
-                    send_sock, godot_addr, ui.acto, poses_payload, args.udp_format
+                    send_sock,
+                    godot_addr,
+                    ui.acto,
+                    poses_payload,
+                    args.udp_format,
+                    person_meta=person_meta,
                 )
 
                 if display_frame is not None and minimap is not None:
@@ -774,6 +860,10 @@ def run(args: argparse.Namespace) -> int:
             seg_shm_tmp.unlink(missing_ok=True)
         if seg_shm_raw is not None:
             seg_shm_raw.unlink(missing_ok=True)
+        if person_shm_tmp is not None:
+            person_shm_tmp.unlink(missing_ok=True)
+        if person_shm_raw is not None:
+            person_shm_raw.unlink(missing_ok=True)
 
     return 0
 
@@ -793,6 +883,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-shm", action="store_true", help="Desactiva la escritura en /dev/shm.")
     parser.add_argument("--seg-shm-path", type=Path, default=DEFAULT_SEG_SHM_RAW, help=f"Ruta en /dev/shm para el recorte Sprite3D siempre activo (por defecto {DEFAULT_SEG_SHM_RAW}).")
     parser.add_argument("--no-seg-shm", action="store_true", help="Desactiva la escritura del recorte segmentado en /dev/shm/ar_seg.raw.")
+    parser.add_argument("--person-shm-path", type=Path, default=DEFAULT_PERSON_SHM_RAW, help=f"Ruta en /dev/shm para el recorte del Acto 2 (por defecto {DEFAULT_PERSON_SHM_RAW}).")
+    parser.add_argument("--no-person-shm", action="store_true", help="Desactiva la escritura del recorte del Acto 2 en /dev/shm/ar_person.raw.")
     parser.add_argument("--no-flip", action="store_true", help="Desactiva el espejo horizontal de la cámara.")
     parser.add_argument("--no-zone-filter", action="store_true", help="Desactiva el filtro de área de activación y segmenta a todas las personas.")
     parser.add_argument("--headless", action="store_true", help="Ejecuta sin ventana de calibración OpenCV.")

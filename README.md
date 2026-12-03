@@ -11,6 +11,7 @@ Unifica la calibración de zona y tracking de `body-tracking` con la salida RGBA
 2. **Acto 2**:
    - **Segmenta únicamente a las personas cuyo punto medio de los pies esté dentro del trapecio calibrado** (`in_zone == True`).
    - Escribe el recorte tanto en `/dev/shm/ar_frame.raw` como en `/dev/shm/ar_seg.raw` (desactivable con `--no-seg-shm`).
+   - Además compone un **canvas fijo `512x512`** con la persona recortada, escalada sin deformar, centrada en horizontal y con los pies en el borde inferior, en `/dev/shm/ar_person.raw` (desactivable con `--no-person-shm`). Godot lo usa para el `Sprite3D` que camina por la aldea.
    - Si no hay nadie dentro de la zona, escribe un frame completamente transparente.
 
 ## Interfaz de calibración (ventana OpenCV)
@@ -33,6 +34,7 @@ La UI se muestra solo en la ventana local (`AR Unificado - Calibracion`) y **nun
 ```json
 {
   "acto": 2,
+  "person": { "visible": true, "fill": 0.9609, "aspect": 0.374 },
   "poses": [
     {
       "id": 0,
@@ -46,6 +48,8 @@ La UI se muestra solo en la ventana local (`AR Unificado - Calibracion`) y **nun
   ]
 }
 ```
+
+`person.fill` es la altura de la persona dentro del canvas (`0–1`) y `person.aspect` su ancho/alto; Godot escala el `Sprite3D` para que la persona mida 1.7 m reales.
 
 ## Ejecución
 
