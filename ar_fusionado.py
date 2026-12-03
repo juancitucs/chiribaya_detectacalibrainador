@@ -125,6 +125,28 @@ class UIButton:
         return self.x1 <= x <= self.x2 and self.y1 <= y <= self.y2
 
 
+@dataclass(frozen=True)
+class CameraInfo:
+    """Detected camera device and its negotiated capabilities."""
+
+    index: int
+    name: str
+    width: int
+    height: int
+    fps: float
+    supports_mjpg: bool
+
+    def short_label(self) -> str:
+        lower = self.name.lower()
+        if "droidcam" in lower:
+            tag = "DroidCam"
+        elif "usb" in lower or "integrated" in lower or "webcam" in lower or "hd" in lower:
+            tag = "Laptop"
+        else:
+            tag = self.name[:9]
+        return f"CAM {self.index}: {tag}"
+
+
 def build_zone_plane(zone_width_m: float, zone_length_m: float) -> np.ndarray:
     """Build 2D ground rectangle corners in meters matching Godot X/Z ordering."""
     hw = zone_width_m / 2.0
@@ -317,6 +339,8 @@ class UnifiedARState:
         initial_acto: int = 1,
         zone_filter: bool = True,
         start_empty_calib: bool = True,
+        cameras: list[CameraInfo] | None = None,
+        camera_index: int = DEFAULT_CAMERA_INDEX,
     ) -> None:
         self.width = width
         self.height = height
@@ -325,6 +349,10 @@ class UnifiedARState:
         self.pts_plane = build_zone_plane(zone_width_m, zone_length_m)
         self.acto = initial_acto
         self.zone_filter = zone_filter
+
+        self.cameras: list[CameraInfo] = cameras or []
+        self.camera_index = camera_index
+        self.pending_switch_camera: int | None = None
 
         self.show_interface = True
         self.points: list[list[float]] = []
@@ -357,21 +385,22 @@ class UnifiedARState:
     def _build_buttons(self) -> list[UIButton]:
         """Lay out top toolbar and bottom zone-size buttons."""
         specs = [
-            ("toggle_ui", 78),
-            ("toggle_acto", 226),
-            ("toggle_zone", 172),
-            ("send_calib", 158),
-            ("recalibrate", 136),
-            ("fov_down", 56),
-            ("fov_up", 56),
-            ("fov_auto", 76),
+            ("toggle_ui", 74),
+            ("toggle_acto", 170),
+            ("toggle_zone", 138),
+            ("send_calib", 148),
+            ("recalibrate", 126),
+            ("fov_down", 54),
+            ("fov_up", 54),
+            ("fov_auto", 64),
+            ("switch_cam", 156),
         ]
         max_right = max(320, self.width - (MAP_SIZE + 20) - 20)
         buttons: list[UIButton] = []
         x = 10
         y = 10
         btn_h = 32
-        gap = 8
+        gap = 6
         for action, btn_w in specs:
             if x + btn_w > max_right and x > 10:
                 x = 10
@@ -622,6 +651,18 @@ class UnifiedARState:
                 person["state"] = state
                 break
 
+    def request_switch_next_camera(self) -> None:
+        if len(self.cameras) <= 1:
+            self.set_status(f"Solo hay 1 camara detectada (CAM {self.camera_index})")
+            return
+        indices = [c.index for c in self.cameras]
+        if self.camera_index in indices:
+            pos = indices.index(self.camera_index)
+            next_idx = indices[(pos + 1) % len(indices)]
+        else:
+            next_idx = indices[0]
+        self.pending_switch_camera = next_idx
+
     def _handle_button_click(self, action: str) -> None:
         if action == "toggle_ui":
             self.show_interface = not self.show_interface
@@ -646,6 +687,8 @@ class UnifiedARState:
             self.adjust_focal(1.02)
         elif action == "fov_auto":
             self.reset_auto_focal()
+        elif action == "switch_cam":
+            self.request_switch_next_camera()
         elif action == "edit_width":
             self.start_edit_field("width")
         elif action == "width_down":
@@ -749,6 +792,138 @@ def create_landmarker(model_path: Path, num_poses: int = 5) -> vision.PoseLandma
     return vision.PoseLandmarker.create_from_options(options)
 
 
+def _linux_camera_names() -> dict[int, str]:
+    """Read V4L2 device names from /sys/class/video4linux/videoN/name."""
+    names: dict[int, str] = {}
+    v4l_dir = Path("/sys/class/video4linux")
+    if not v4l_dir.exists():
+        return names
+    for entry in v4l_dir.glob("video*"):
+        suffix = entry.name.removeprefix("video")
+        if not suffix.isdigit():
+            continue
+        idx = int(suffix)
+        name_file = entry / "name"
+        try:
+            names[idx] = name_file.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            names[idx] = f"Video {idx}"
+    return names
+
+
+def _configure_capture(
+    cap: cv2.VideoCapture,
+    width: int,
+    height: int,
+    fps: int,
+    use_mjpg: bool,
+) -> tuple[int, int, float]:
+    """Apply MJPG (optional), buffer size, resolution and FPS, returning negotiated values."""
+    if use_mjpg:
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, fps)
+    actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    actual_fps = float(cap.get(cv2.CAP_PROP_FPS))
+    return actual_w, actual_h, actual_fps
+
+
+def _open_raw_capture(camera_index: int) -> cv2.VideoCapture:
+    if sys.platform.startswith("linux"):
+        cap = cv2.VideoCapture(camera_index, cv2.CAP_V4L2)
+        if not cap.isOpened():
+            cap.release()
+            cap = cv2.VideoCapture(camera_index)
+        return cap
+    return cv2.VideoCapture(camera_index)
+
+
+def discover_cameras(
+    target_width: int,
+    target_height: int,
+    target_fps: int,
+    use_mjpg: bool = True,
+    max_probe: int = 8,
+) -> list[CameraInfo]:
+    """Probe available capture devices and report what resolution/FPS each supports."""
+    linux_names = _linux_camera_names() if sys.platform.startswith("linux") else {}
+    candidates = sorted(linux_names.keys()) if linux_names else list(range(max_probe))
+    cameras: list[CameraInfo] = []
+
+    has_logging = hasattr(cv2, "utils") and hasattr(cv2.utils, "logging")
+    prev_log_level = cv2.utils.logging.getLogLevel() if has_logging else None
+    if has_logging:
+        cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_SILENT)
+    try:
+        for idx in candidates:
+            cap = _open_raw_capture(idx)
+            if not cap.isOpened():
+                cap.release()
+                continue
+
+            mjpg_used = use_mjpg
+            w, h, fps = _configure_capture(cap, target_width, target_height, target_fps, mjpg_used)
+            if (w <= 0 or h <= 0) and mjpg_used:
+                cap.release()
+                cap = _open_raw_capture(idx)
+                mjpg_used = False
+                if cap.isOpened():
+                    w, h, fps = _configure_capture(
+                        cap, target_width, target_height, target_fps, False
+                    )
+            cap.release()
+            if w > 0 and h > 0:
+                name = linux_names.get(idx, f"Camara {idx}")
+                cameras.append(
+                    CameraInfo(
+                        index=idx,
+                        name=name,
+                        width=w,
+                        height=h,
+                        fps=fps,
+                        supports_mjpg=mjpg_used,
+                    )
+                )
+    finally:
+        if has_logging and prev_log_level is not None:
+            cv2.utils.logging.setLogLevel(prev_log_level)
+
+    return cameras
+
+
+def prompt_camera_choice(cameras: list[CameraInfo], default_index: int) -> int:
+    """Display detected cameras and let the user pick one in the console."""
+    if not cameras:
+        return default_index
+
+    print("Camaras disponibles:")
+    for cam in cameras:
+        tag = " (por defecto)" if cam.index == default_index else ""
+        fmt = "MJPG" if cam.supports_mjpg else "RAW"
+        print(
+            f"  [{cam.index}] {cam.name} — {cam.width}x{cam.height} @ {cam.fps:.0f}fps ({fmt}){tag}"
+        )
+
+    valid_indices = {cam.index for cam in cameras}
+    while True:
+        try:
+            raw = input(f"Selecciona camara (Enter={default_index}): ").strip()
+        except EOFError:
+            return default_index
+        if not raw:
+            return default_index
+        try:
+            chosen = int(raw)
+        except ValueError:
+            print(f"Ingresa un indice valido ({sorted(valid_indices)}).")
+            continue
+        if chosen in valid_indices or chosen >= 0:
+            return chosen
+
+
 def open_camera(
     camera_index: int,
     width: int,
@@ -756,28 +931,19 @@ def open_camera(
     fps: int,
     use_mjpg: bool = True,
 ) -> cv2.VideoCapture:
-    """Open camera configured for native HD resolution, low buffering, and MJPG when supported."""
-    if sys.platform.startswith("linux"):
-        cap = cv2.VideoCapture(camera_index, cv2.CAP_V4L2)
-        if not cap.isOpened():
-            cap.release()
-            cap = cv2.VideoCapture(camera_index)
-    else:
-        cap = cv2.VideoCapture(camera_index)
-
+    """Open camera configured for its highest supported matching resolution and MJPG when supported."""
+    cap = _open_raw_capture(camera_index)
     if not cap.isOpened():
         return cap
 
-    if use_mjpg:
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    cap.set(cv2.CAP_PROP_FPS, fps)
+    actual_w, actual_h, actual_fps = _configure_capture(cap, width, height, fps, use_mjpg)
+    if (actual_w <= 0 or actual_h <= 0) and use_mjpg:
+        cap.release()
+        cap = _open_raw_capture(camera_index)
+        if not cap.isOpened():
+            return cap
+        actual_w, actual_h, actual_fps = _configure_capture(cap, width, height, fps, False)
 
-    actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    actual_fps = cap.get(cv2.CAP_PROP_FPS)
     print(
         f"Camara {camera_index} abierta: {actual_w}x{actual_h} @ {actual_fps:.1f} fps "
         f"(objetivo {width}x{height})"
@@ -1094,6 +1260,10 @@ def _draw_toolbar(frame: np.ndarray, ui: UnifiedARState) -> None:
         elif btn.action == "fov_auto":
             color = (45, 120, 45) if not ui.focal_manual else (110, 90, 40)
             _draw_button(frame, btn, "AUTO", color)
+        elif btn.action == "switch_cam":
+            cam_info = next((c for c in ui.cameras if c.index == ui.camera_index), None)
+            label = cam_info.short_label() if cam_info is not None else f"CAM {ui.camera_index}"
+            _draw_button(frame, btn, label, (85, 55, 130), (210, 170, 255))
         elif btn.action == "edit_width":
             if ui.editing_field == "width":
                 label = f"Ancho: {ui.edit_buffer}_"
@@ -1164,7 +1334,7 @@ def _draw_telemetry_panel(frame: np.ndarray, ui: UnifiedARState) -> None:
         status_color = (0, 200, 255)
 
     line2 = f"Zona: {ui.zone_width_m:.2f}m x {ui.zone_length_m:.2f}m | {send_status}"
-    line3 = "[S] Enviar | [R] Picker 4 pts | [T] Defecto | [W/L] Tam | [+/-] FOV | [A] Acto | [H] UI | [Q] Salir"
+    line3 = "[S] Enviar | [R] Picker 4 pts | [W/L] Tam | [C] Cam | [+/-] FOV | [A] Acto | [H] UI | [Q] Salir"
 
     cv2.putText(frame, line1, (x0 + 10, y0 + 60), cv2.FONT_HERSHEY_SIMPLEX, 0.47, (0, 255, 190), 1, cv2.LINE_AA)
     cv2.putText(frame, line2, (x0 + 10, y0 + 88), cv2.FONT_HERSHEY_SIMPLEX, 0.47, status_color, 1, cv2.LINE_AA)
@@ -1383,10 +1553,34 @@ def run(args: argparse.Namespace) -> int:
     if should_ask:
         zone_width_m, zone_length_m = prompt_zone_size(zone_width_m, zone_length_m)
 
+    cameras = discover_cameras(
+        target_width=args.width,
+        target_height=args.height,
+        target_fps=args.fps,
+        use_mjpg=not args.no_mjpg,
+    )
+    if args.camera is not None:
+        camera_index = args.camera
+    else:
+        available_ids = [c.index for c in cameras]
+        if DEFAULT_CAMERA_INDEX in available_ids:
+            default_cam = DEFAULT_CAMERA_INDEX
+        elif 0 in available_ids:
+            default_cam = 0
+        elif available_ids:
+            default_cam = available_ids[0]
+        else:
+            default_cam = DEFAULT_CAMERA_INDEX
+
+        if not args.no_ask_camera and not args.headless and cameras:
+            camera_index = prompt_camera_choice(cameras, default_cam)
+        else:
+            camera_index = default_cam
+
     model_path = ensure_model(args.model)
 
     cap = open_camera(
-        camera_index=args.camera,
+        camera_index=camera_index,
         width=args.width,
         height=args.height,
         fps=args.fps,
@@ -1394,7 +1588,7 @@ def run(args: argparse.Namespace) -> int:
     )
     if not cap.isOpened():
         print(
-            f"Error: no se pudo abrir la camara (indice {args.camera}).",
+            f"Error: no se pudo abrir la camara (indice {camera_index}).",
             file=sys.stderr,
         )
         return 1
@@ -1427,6 +1621,8 @@ def run(args: argparse.Namespace) -> int:
         initial_acto=args.acto,
         zone_filter=not args.no_zone_filter,
         start_empty_calib=not args.default_calib,
+        cameras=cameras,
+        camera_index=camera_index,
     )
     window_name = "AR Fusionado - Calibracion y Deteccion"
     if not args.headless:
@@ -1454,7 +1650,42 @@ def run(args: argparse.Namespace) -> int:
             while cap.isOpened():
                 poll_udp_commands(recv_sock, ui)
 
-                ret, frame = cap.read()
+                reused_frame = None
+                if ui.pending_switch_camera is not None:
+                    target_idx = ui.pending_switch_camera
+                    ui.pending_switch_camera = None
+                    if target_idx != ui.camera_index:
+                        new_cap = open_camera(
+                            camera_index=target_idx,
+                            width=args.width,
+                            height=args.height,
+                            fps=args.fps,
+                            use_mjpg=not args.no_mjpg,
+                        )
+                        ok_new = new_cap.isOpened()
+                        test_ret, test_frame = new_cap.read() if ok_new else (False, None)
+                        if ok_new and test_ret and test_frame is not None:
+                            cap.release()
+                            cap = new_cap
+                            ui.camera_index = target_idx
+                            reused_frame = test_frame
+                            cam_info = next(
+                                (c for c in ui.cameras if c.index == target_idx), None
+                            )
+                            cam_name = cam_info.name if cam_info else f"Camara {target_idx}"
+                            ui.set_status(
+                                f"Camara [{target_idx}] {cam_name} ({test_frame.shape[1]}x{test_frame.shape[0]})"
+                            )
+                        else:
+                            new_cap.release()
+                            ui.set_status(
+                                f"Camara {target_idx} sin senal (DroidCam conectado?)"
+                            )
+
+                if reused_frame is not None:
+                    ret, frame = True, reused_frame
+                else:
+                    ret, frame = cap.read()
                 if not ret:
                     break
 
@@ -1656,6 +1887,8 @@ def run(args: argparse.Namespace) -> int:
                         ui.start_edit_field("length")
                     elif key in (ord("f"), ord("F")):
                         ui.reset_auto_focal()
+                    elif key in (ord("c"), ord("C")):
+                        ui.request_switch_next_camera()
                     elif key in (ord("+"), ord("=")):
                         ui.adjust_focal(1.02)
                     elif key in (ord("-"), ord("_")):
@@ -1705,8 +1938,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--camera",
         type=int,
-        default=DEFAULT_CAMERA_INDEX,
-        help=f"Indice de camara OpenCV (por defecto {DEFAULT_CAMERA_INDEX}).",
+        default=None,
+        help="Indice de camara OpenCV (si se omite, abre el picker de camara).",
+    )
+    parser.add_argument(
+        "--no-ask-camera",
+        action="store_true",
+        help="No preguntar por consola la camara al iniciar (usa la detectada por defecto).",
     )
     parser.add_argument(
         "--width",
