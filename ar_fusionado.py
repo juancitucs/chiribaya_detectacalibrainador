@@ -135,15 +135,19 @@ class CameraInfo:
     height: int
     fps: float
     supports_mjpg: bool
+    active: bool = True
+    driver: str = ""
 
     def short_label(self) -> str:
         lower = self.name.lower()
         if "droidcam" in lower:
             tag = "DroidCam"
+        elif "androidcam" in lower:
+            tag = "AndroidCam"
         elif "usb" in lower or "integrated" in lower or "webcam" in lower or "hd" in lower:
             tag = "Laptop"
         else:
-            tag = self.name[:9]
+            tag = self.name[:10]
         return f"CAM {self.index}: {tag}"
 
 
@@ -652,16 +656,8 @@ class UnifiedARState:
                 break
 
     def request_switch_next_camera(self) -> None:
-        if len(self.cameras) <= 1:
-            self.set_status(f"Solo hay 1 camara detectada (CAM {self.camera_index})")
-            return
-        indices = [c.index for c in self.cameras]
-        if self.camera_index in indices:
-            pos = indices.index(self.camera_index)
-            next_idx = indices[(pos + 1) % len(indices)]
-        else:
-            next_idx = indices[0]
-        self.pending_switch_camera = next_idx
+        # Mark -1 to trigger live re-scan + cycle to next active camera in run().
+        self.pending_switch_camera = -1
 
     def _handle_button_click(self, action: str) -> None:
         if action == "toggle_ui":
@@ -792,23 +788,59 @@ def create_landmarker(model_path: Path, num_poses: int = 5) -> vision.PoseLandma
     return vision.PoseLandmarker.create_from_options(options)
 
 
-def _linux_camera_names() -> dict[int, str]:
-    """Read V4L2 device names from /sys/class/video4linux/videoN/name."""
-    names: dict[int, str] = {}
-    v4l_dir = Path("/sys/class/video4linux")
-    if not v4l_dir.exists():
-        return names
-    for entry in v4l_dir.glob("video*"):
+def _query_v4l2_caps(device_path: Path) -> tuple[str, str, bool, bool] | None:
+    """Query V4L2 VIDIOC_QUERYCAP directly to distinguish capture, metadata, and loopback nodes."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+
+    vidioc_querycap = 0x80685600
+    v4l2_cap_video_capture = 0x00000001
+    v4l2_cap_video_output = 0x00000002
+    v4l2_cap_device_caps = 0x80000000
+
+    try:
+        fd = os.open(str(device_path), os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+
+    try:
+        buf = bytearray(104)
+        fcntl.ioctl(fd, vidioc_querycap, buf)
+        driver_b, card_b, _bus_b, _ver, caps, dev_caps = struct.unpack(
+            "16s32s32sIII", buf[:92]
+        )
+        eff_caps = dev_caps if (caps & v4l2_cap_device_caps) else caps
+        driver = driver_b.split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
+        card = card_b.split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
+        has_capture = bool(eff_caps & v4l2_cap_video_capture)
+        has_output = bool(eff_caps & v4l2_cap_video_output)
+        return driver, card, has_capture, has_output
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _linux_v4l2_devices() -> list[tuple[int, str, str, bool, bool]]:
+    """Return sorted V4L2 video devices: (index, driver, card, has_capture, has_output)."""
+    devices: list[tuple[int, str, str, bool, bool]] = []
+    for entry in Path("/dev").glob("video*"):
         suffix = entry.name.removeprefix("video")
         if not suffix.isdigit():
             continue
         idx = int(suffix)
-        name_file = entry / "name"
-        try:
-            names[idx] = name_file.read_text(encoding="utf-8", errors="ignore").strip()
-        except OSError:
-            names[idx] = f"Video {idx}"
-    return names
+        caps = _query_v4l2_caps(entry)
+        if caps is None:
+            continue
+        driver, card, has_capture, has_output = caps
+        if not has_capture and not has_output:
+            # Skip pure UVC metadata nodes (e.g. /dev/video1)
+            continue
+        devices.append((idx, driver, card or f"Video {idx}", has_capture, has_output))
+    devices.sort(key=lambda item: item[0])
+    return devices
 
 
 def _configure_capture(
@@ -833,11 +865,7 @@ def _configure_capture(
 
 def _open_raw_capture(camera_index: int) -> cv2.VideoCapture:
     if sys.platform.startswith("linux"):
-        cap = cv2.VideoCapture(camera_index, cv2.CAP_V4L2)
-        if not cap.isOpened():
-            cap.release()
-            cap = cv2.VideoCapture(camera_index)
-        return cap
+        return cv2.VideoCapture(camera_index, cv2.CAP_V4L2)
     return cv2.VideoCapture(camera_index)
 
 
@@ -846,47 +874,87 @@ def discover_cameras(
     target_height: int,
     target_fps: int,
     use_mjpg: bool = True,
-    max_probe: int = 8,
+    max_probe: int = 12,
 ) -> list[CameraInfo]:
-    """Probe available capture devices and report what resolution/FPS each supports."""
-    linux_names = _linux_camera_names() if sys.platform.startswith("linux") else {}
-    candidates = sorted(linux_names.keys()) if linux_names else list(range(max_probe))
+    """Probe available capture devices and report capabilities (including idle v4l2loopback)."""
     cameras: list[CameraInfo] = []
-
     has_logging = hasattr(cv2, "utils") and hasattr(cv2.utils, "logging")
     prev_log_level = cv2.utils.logging.getLogLevel() if has_logging else None
     if has_logging:
         cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_SILENT)
     try:
-        for idx in candidates:
-            cap = _open_raw_capture(idx)
-            if not cap.isOpened():
-                cap.release()
-                continue
+        if sys.platform.startswith("linux"):
+            v4l_devs = _linux_v4l2_devices()
+            for idx, driver, card, has_capture, has_output in v4l_devs:
+                if not has_capture:
+                    if has_output:
+                        cameras.append(
+                            CameraInfo(
+                                index=idx,
+                                name=card,
+                                width=0,
+                                height=0,
+                                fps=0.0,
+                                supports_mjpg=False,
+                                active=False,
+                                driver=driver,
+                            )
+                        )
+                    continue
 
-            mjpg_used = use_mjpg
-            w, h, fps = _configure_capture(cap, target_width, target_height, target_fps, mjpg_used)
-            if (w <= 0 or h <= 0) and mjpg_used:
-                cap.release()
                 cap = _open_raw_capture(idx)
-                mjpg_used = False
-                if cap.isOpened():
-                    w, h, fps = _configure_capture(
-                        cap, target_width, target_height, target_fps, False
-                    )
-            cap.release()
-            if w > 0 and h > 0:
-                name = linux_names.get(idx, f"Camara {idx}")
-                cameras.append(
-                    CameraInfo(
-                        index=idx,
-                        name=name,
-                        width=w,
-                        height=h,
-                        fps=fps,
-                        supports_mjpg=mjpg_used,
-                    )
+                if not cap.isOpened():
+                    cap.release()
+                    continue
+                mjpg_used = use_mjpg
+                w, h, fps = _configure_capture(
+                    cap, target_width, target_height, target_fps, mjpg_used
                 )
+                if (w <= 0 or h <= 0) and mjpg_used:
+                    cap.release()
+                    cap = _open_raw_capture(idx)
+                    mjpg_used = False
+                    if cap.isOpened():
+                        w, h, fps = _configure_capture(
+                            cap, target_width, target_height, target_fps, False
+                        )
+                cap.release()
+                if w > 0 and h > 0:
+                    cameras.append(
+                        CameraInfo(
+                            index=idx,
+                            name=card,
+                            width=w,
+                            height=h,
+                            fps=fps,
+                            supports_mjpg=mjpg_used,
+                            active=True,
+                            driver=driver,
+                        )
+                    )
+        else:
+            for idx in range(max_probe):
+                cap = _open_raw_capture(idx)
+                if not cap.isOpened():
+                    cap.release()
+                    continue
+                mjpg_used = use_mjpg
+                w, h, fps = _configure_capture(
+                    cap, target_width, target_height, target_fps, mjpg_used
+                )
+                cap.release()
+                if w > 0 and h > 0:
+                    cameras.append(
+                        CameraInfo(
+                            index=idx,
+                            name=f"Camara {idx}",
+                            width=w,
+                            height=h,
+                            fps=fps,
+                            supports_mjpg=mjpg_used,
+                            active=True,
+                        )
+                    )
     finally:
         if has_logging and prev_log_level is not None:
             cv2.utils.logging.setLogLevel(prev_log_level)
@@ -894,34 +962,73 @@ def discover_cameras(
     return cameras
 
 
-def prompt_camera_choice(cameras: list[CameraInfo], default_index: int) -> int:
-    """Display detected cameras and let the user pick one in the console."""
-    if not cameras:
-        return default_index
+def prompt_camera_choice(
+    cameras: list[CameraInfo],
+    default_index: int,
+    target_width: int,
+    target_height: int,
+    target_fps: int,
+    use_mjpg: bool,
+) -> tuple[int, list[CameraInfo]]:
+    """Display detected cameras and let the user pick one (supporting re-scan for loopback cams)."""
+    current_cams = cameras
+    current_default = default_index
 
-    print("Camaras disponibles:")
-    for cam in cameras:
-        tag = " (por defecto)" if cam.index == default_index else ""
-        fmt = "MJPG" if cam.supports_mjpg else "RAW"
-        print(
-            f"  [{cam.index}] {cam.name} — {cam.width}x{cam.height} @ {cam.fps:.0f}fps ({fmt}){tag}"
-        )
-
-    valid_indices = {cam.index for cam in cameras}
     while True:
+        active_cams = [c for c in current_cams if c.active]
+        if not current_cams:
+            return current_default, current_cams
+
+        print("Camaras disponibles:")
+        for cam in current_cams:
+            if cam.active:
+                tag = " (por defecto)" if cam.index == current_default else ""
+                fmt = "MJPG" if cam.supports_mjpg else "RAW"
+                print(
+                    f"  [{cam.index}] {cam.name} — {cam.width}x{cam.height} @ {cam.fps:.0f}fps ({fmt}){tag}"
+                )
+            else:
+                print(
+                    f"  [{cam.index}] {cam.name} (/dev/video{cam.index}) — sin emisor activo "
+                    f"(inicia la app/stream y escribe 'r' para reescanear)"
+                )
+
+        valid_active = {c.index for c in active_cams}
+        valid_inactive = {c.index for c in current_cams if not c.active}
         try:
-            raw = input(f"Selecciona camara (Enter={default_index}): ").strip()
+            raw = input(
+                f"Selecciona camara (Enter={current_default}, 'r'=reescanear): "
+            ).strip()
         except EOFError:
-            return default_index
+            return current_default, current_cams
+
+        if raw.lower() == "r":
+            current_cams = discover_cameras(
+                target_width, target_height, target_fps, use_mjpg=use_mjpg
+            )
+            active_ids = [c.index for c in current_cams if c.active]
+            if active_ids and current_default not in active_ids:
+                current_default = active_ids[0]
+            continue
+
         if not raw:
-            return default_index
+            return current_default, current_cams
+
         try:
             chosen = int(raw)
         except ValueError:
-            print(f"Ingresa un indice valido ({sorted(valid_indices)}).")
+            print(f"Ingresa un indice valido ({sorted(valid_active)}) o 'r' para reescanear.")
             continue
-        if chosen in valid_indices or chosen >= 0:
-            return chosen
+
+        if chosen in valid_inactive:
+            print(
+                f"Aviso: /dev/video{chosen} ({next(c.name for c in current_cams if c.index == chosen)}) "
+                "esta en modo salida sin emisor activo. Conecta AndroidCam/DroidCam/scrcpy y escribe 'r'."
+            )
+            continue
+
+        if chosen in valid_active or chosen >= 0:
+            return chosen, current_cams
 
 
 def open_camera(
@@ -1562,9 +1669,12 @@ def run(args: argparse.Namespace) -> int:
     if args.camera is not None:
         camera_index = args.camera
     else:
-        available_ids = [c.index for c in cameras]
+        available_ids = [c.index for c in cameras if c.active]
+        external_ids = [idx for idx in available_ids if idx != 0]
         if DEFAULT_CAMERA_INDEX in available_ids:
             default_cam = DEFAULT_CAMERA_INDEX
+        elif external_ids:
+            default_cam = external_ids[0]
         elif 0 in available_ids:
             default_cam = 0
         elif available_ids:
@@ -1573,7 +1683,14 @@ def run(args: argparse.Namespace) -> int:
             default_cam = DEFAULT_CAMERA_INDEX
 
         if not args.no_ask_camera and not args.headless and cameras:
-            camera_index = prompt_camera_choice(cameras, default_cam)
+            camera_index, cameras = prompt_camera_choice(
+                cameras,
+                default_cam,
+                args.width,
+                args.height,
+                args.fps,
+                use_mjpg=not args.no_mjpg,
+            )
         else:
             camera_index = default_cam
 
@@ -1652,9 +1769,34 @@ def run(args: argparse.Namespace) -> int:
 
                 reused_frame = None
                 if ui.pending_switch_camera is not None:
-                    target_idx = ui.pending_switch_camera
                     ui.pending_switch_camera = None
-                    if target_idx != ui.camera_index:
+                    ui.cameras = discover_cameras(
+                        target_width=args.width,
+                        target_height=args.height,
+                        target_fps=args.fps,
+                        use_mjpg=not args.no_mjpg,
+                    )
+                    active_ids = [c.index for c in ui.cameras if c.active]
+                    inactive_cams = [c for c in ui.cameras if not c.active]
+                    if len(active_ids) <= 1:
+                        if inactive_cams:
+                            names = ", ".join(
+                                f"[{c.index}] {c.name}" for c in inactive_cams
+                            )
+                            ui.set_status(
+                                f"Solo 1 cam activa; {names} sin emisor de video aun"
+                            )
+                        else:
+                            ui.set_status(
+                                f"Solo hay 1 camara activa (CAM {ui.camera_index})"
+                            )
+                    else:
+                        if ui.camera_index in active_ids:
+                            pos = active_ids.index(ui.camera_index)
+                            target_idx = active_ids[(pos + 1) % len(active_ids)]
+                        else:
+                            target_idx = active_ids[0]
+
                         new_cap = open_camera(
                             camera_index=target_idx,
                             width=args.width,
@@ -1679,7 +1821,7 @@ def run(args: argparse.Namespace) -> int:
                         else:
                             new_cap.release()
                             ui.set_status(
-                                f"Camara {target_idx} sin senal (DroidCam conectado?)"
+                                f"Camara {target_idx} sin senal (emisor conectado?)"
                             )
 
                 if reused_frame is not None:
