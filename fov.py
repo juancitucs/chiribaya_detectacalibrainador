@@ -118,7 +118,8 @@ def calcular_godot(pts_px, f_px):
     }
 
 
-cap = cv2.VideoCapture(0)
+# cap = cv2.VideoCapture(0)
+cap = cv2.VideoCapture(2, cv2.CAP_V4L2)
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 cv2.namedWindow("Calibrador Godot")
 cv2.setMouseCallback("Calibrador Godot", mouse_cb)
@@ -131,12 +132,22 @@ def enviar_a_godot(datos):
     if datos is None:
         return
     p, r = datos["pos"], datos["rot"]
-    payload = json.dumps({
-        "fov": round(float(datos["fov"]), 4),
-        "pos": [round(float(p[0]), 4), round(float(p[1]), 4), round(float(p[2]), 4)],
-        "rot": [round(float(r[0]), 4), round(float(r[1]), 4), round(float(r[2]), 4)],
-        "zone_size": [ANCHO_M, LARGO_M],
-    }).encode("utf-8")
+    payload = json.dumps(
+        {
+            "fov": round(float(datos["fov"]), 4),
+            "pos": [
+                round(float(p[0]), 4),
+                round(float(p[1]), 4),
+                round(float(p[2]), 4),
+            ],
+            "rot": [
+                round(float(r[0]), 4),
+                round(float(r[1]), 4),
+                round(float(r[2]), 4),
+            ],
+            "zone_size": [ANCHO_M, LARGO_M],
+        }
+    ).encode("utf-8")
     sock.sendto(payload, (GODOT_CALIB_IP, GODOT_CALIB_PORT))
 
 

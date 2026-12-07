@@ -198,7 +198,10 @@ class CalibrationUIState:
         elif event == cv2.EVENT_MOUSEMOVE:
             if self.dragging_simulated_pid >= 0:
                 map_coords = self.pixel_to_map(float(x), float(y))
-                if map_coords is not None and self.dragging_simulated_pid in self.simulated_persons:
+                if (
+                    map_coords is not None
+                    and self.dragging_simulated_pid in self.simulated_persons
+                ):
                     pct_x, pct_z = self.map_to_pct(*map_coords)
                     self.simulated_persons[self.dragging_simulated_pid]["x"] = pct_x
                     self.simulated_persons[self.dragging_simulated_pid]["z"] = pct_z
@@ -227,9 +230,7 @@ def ensure_model(model_path: Path = DEFAULT_MODEL_PATH) -> Path:
     return model_path
 
 
-def create_landmarker(
-    model_path: Path, num_poses: int = 5
-) -> vision.PoseLandmarker:
+def create_landmarker(model_path: Path, num_poses: int = 5) -> vision.PoseLandmarker:
     """Create a MediaPipe PoseLandmarker with segmentation masks enabled."""
     options = vision.PoseLandmarkerOptions(
         base_options=python.BaseOptions(model_asset_path=str(model_path)),
@@ -609,9 +610,13 @@ def send_udp_payload(
 def run(args: argparse.Namespace) -> int:
     model_path = ensure_model(args.model)
 
-    cap = cv2.VideoCapture(args.camera)
+    # cap = cv2.VideoCapture(args.camera)
+    cap = cv2.VideoCapture(2, cv2.CAP_V4L2)
     if not cap.isOpened():
-        print(f"Error: no se pudo abrir la cámara (índice {args.camera}).", file=sys.stderr)
+        print(
+            f"Error: no se pudo abrir la cámara (índice {args.camera}).",
+            file=sys.stderr,
+        )
         return 1
 
     recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -627,9 +632,7 @@ def run(args: argparse.Namespace) -> int:
     seg_shm_tmp: Path | None = (
         seg_shm_raw.with_suffix(".tmp") if seg_shm_raw is not None else None
     )
-    person_shm_raw: Path | None = (
-        None if args.no_person_shm else args.person_shm_path
-    )
+    person_shm_raw: Path | None = None if args.no_person_shm else args.person_shm_path
     person_shm_tmp: Path | None = (
         person_shm_raw.with_suffix(".tmp") if person_shm_raw is not None else None
     )
@@ -650,16 +653,24 @@ def run(args: argparse.Namespace) -> int:
     last_ts_ms = 0
 
     print(f"Modelo: {model_path}")
-    print(f"Escuchando órdenes UDP en 0.0.0.0:{args.listen_port} ('1'/'ACTO_1', '2'/'ACTO_2')")
+    print(
+        f"Escuchando órdenes UDP en 0.0.0.0:{args.listen_port} ('1'/'ACTO_1', '2'/'ACTO_2')"
+    )
     print(f"Enviando {args.udp_format.upper()} UDP a {godot_addr[0]}:{godot_addr[1]}")
     if shm_raw is not None:
         print(f"Escribiendo {args.width}x{args.height} RGBA limpio en {shm_raw}")
     if seg_shm_raw is not None:
-        print(f"Escribiendo {args.width}x{args.height} RGBA segmentado (Sprite3D) en {seg_shm_raw}")
+        print(
+            f"Escribiendo {args.width}x{args.height} RGBA segmentado (Sprite3D) en {seg_shm_raw}"
+        )
     if person_shm_raw is not None:
-        print(f"Escribiendo {PERSON_CANVAS}x{PERSON_CANVAS} RGBA recorte Acto 2 en {person_shm_raw}")
+        print(
+            f"Escribiendo {PERSON_CANVAS}x{PERSON_CANVAS} RGBA recorte Acto 2 en {person_shm_raw}"
+        )
     if not args.headless:
-        print("Teclas UI: [H] mostrar/ocultar UI | [A] alternar Acto 1/2 | [1-5] estado sim | [Q/ESC] salir")
+        print(
+            "Teclas UI: [H] mostrar/ocultar UI | [A] alternar Acto 1/2 | [1-5] estado sim | [Q/ESC] salir"
+        )
 
     try:
         with create_landmarker(model_path, num_poses=args.num_poses) as landmarker:
@@ -799,7 +810,11 @@ def run(args: argparse.Namespace) -> int:
                         out_frame = rgba_full if ui.acto == 1 else rgba_cutout
                         if out_frame is not None:
                             write_shm_frame(out_frame, shm_raw, shm_tmp)
-                    if seg_shm_raw is not None and seg_shm_tmp is not None and rgba_cutout is not None:
+                    if (
+                        seg_shm_raw is not None
+                        and seg_shm_tmp is not None
+                        and rgba_cutout is not None
+                    ):
                         write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
                     if ui.acto == 2 and rgba_cutout is not None:
                         canvas, person_meta = build_person_canvas(rgba_cutout)
@@ -872,27 +887,122 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="PoseLandmarker + calibración de zona + segmentación selectiva en Acto 2 + /dev/shm + UDP."
     )
-    parser.add_argument("--camera", type=int, default=0, help="Índice de cámara OpenCV (por defecto 0).")
-    parser.add_argument("--width", type=int, default=DEFAULT_WIDTH, help=f"Ancho del frame (por defecto {DEFAULT_WIDTH}).")
-    parser.add_argument("--height", type=int, default=DEFAULT_HEIGHT, help=f"Alto del frame (por defecto {DEFAULT_HEIGHT}).")
-    parser.add_argument("--num-poses", type=int, default=5, help="Número máximo de personas a detectar (por defecto 5).")
-    parser.add_argument("--acto", type=int, choices=(1, 2), default=1, help="Acto inicial: 1=cámara normal, 2=recorte en zona (por defecto 1).")
-    parser.add_argument("-t", "--threshold", type=float, default=0.5, help="Umbral de confianza de la máscara (por defecto 0.5).")
-    parser.add_argument("--feather", type=int, default=3, help="Suavizado de bordes en píxeles (0 desactiva, por defecto 3).")
-    parser.add_argument("--shm-path", type=Path, default=DEFAULT_SHM_RAW, help=f"Ruta en /dev/shm (por defecto {DEFAULT_SHM_RAW}).")
-    parser.add_argument("--no-shm", action="store_true", help="Desactiva la escritura en /dev/shm.")
-    parser.add_argument("--seg-shm-path", type=Path, default=DEFAULT_SEG_SHM_RAW, help=f"Ruta en /dev/shm para el recorte Sprite3D siempre activo (por defecto {DEFAULT_SEG_SHM_RAW}).")
-    parser.add_argument("--no-seg-shm", action="store_true", help="Desactiva la escritura del recorte segmentado en /dev/shm/ar_seg.raw.")
-    parser.add_argument("--person-shm-path", type=Path, default=DEFAULT_PERSON_SHM_RAW, help=f"Ruta en /dev/shm para el recorte del Acto 2 (por defecto {DEFAULT_PERSON_SHM_RAW}).")
-    parser.add_argument("--no-person-shm", action="store_true", help="Desactiva la escritura del recorte del Acto 2 en /dev/shm/ar_person.raw.")
-    parser.add_argument("--no-flip", action="store_true", help="Desactiva el espejo horizontal de la cámara.")
-    parser.add_argument("--no-zone-filter", action="store_true", help="Desactiva el filtro de área de activación y segmenta a todas las personas.")
-    parser.add_argument("--headless", action="store_true", help="Ejecuta sin ventana de calibración OpenCV.")
-    parser.add_argument("--godot-ip", default=DEFAULT_GODOT_IP, help=f"IP destino de Godot (por defecto {DEFAULT_GODOT_IP}).")
-    parser.add_argument("--godot-port", type=int, default=DEFAULT_GODOT_PORT, help=f"Puerto UDP destino en Godot (por defecto {DEFAULT_GODOT_PORT}).")
-    parser.add_argument("--listen-port", type=int, default=DEFAULT_LISTEN_PORT, help=f"Puerto UDP para recibir órdenes de Godot (por defecto {DEFAULT_LISTEN_PORT}).")
-    parser.add_argument("--udp-format", choices=("json", "binary"), default="json", help="Formato UDP saliente hacia Godot (por defecto json).")
-    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH, help=f"Ruta del modelo .task (por defecto {DEFAULT_MODEL_PATH}).")
+    parser.add_argument(
+        "--camera", type=int, default=0, help="Índice de cámara OpenCV (por defecto 0)."
+    )
+    parser.add_argument(
+        "--width",
+        type=int,
+        default=DEFAULT_WIDTH,
+        help=f"Ancho del frame (por defecto {DEFAULT_WIDTH}).",
+    )
+    parser.add_argument(
+        "--height",
+        type=int,
+        default=DEFAULT_HEIGHT,
+        help=f"Alto del frame (por defecto {DEFAULT_HEIGHT}).",
+    )
+    parser.add_argument(
+        "--num-poses",
+        type=int,
+        default=5,
+        help="Número máximo de personas a detectar (por defecto 5).",
+    )
+    parser.add_argument(
+        "--acto",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="Acto inicial: 1=cámara normal, 2=recorte en zona (por defecto 1).",
+    )
+    parser.add_argument(
+        "-t",
+        "--threshold",
+        type=float,
+        default=0.5,
+        help="Umbral de confianza de la máscara (por defecto 0.5).",
+    )
+    parser.add_argument(
+        "--feather",
+        type=int,
+        default=3,
+        help="Suavizado de bordes en píxeles (0 desactiva, por defecto 3).",
+    )
+    parser.add_argument(
+        "--shm-path",
+        type=Path,
+        default=DEFAULT_SHM_RAW,
+        help=f"Ruta en /dev/shm (por defecto {DEFAULT_SHM_RAW}).",
+    )
+    parser.add_argument(
+        "--no-shm", action="store_true", help="Desactiva la escritura en /dev/shm."
+    )
+    parser.add_argument(
+        "--seg-shm-path",
+        type=Path,
+        default=DEFAULT_SEG_SHM_RAW,
+        help=f"Ruta en /dev/shm para el recorte Sprite3D siempre activo (por defecto {DEFAULT_SEG_SHM_RAW}).",
+    )
+    parser.add_argument(
+        "--no-seg-shm",
+        action="store_true",
+        help="Desactiva la escritura del recorte segmentado en /dev/shm/ar_seg.raw.",
+    )
+    parser.add_argument(
+        "--person-shm-path",
+        type=Path,
+        default=DEFAULT_PERSON_SHM_RAW,
+        help=f"Ruta en /dev/shm para el recorte del Acto 2 (por defecto {DEFAULT_PERSON_SHM_RAW}).",
+    )
+    parser.add_argument(
+        "--no-person-shm",
+        action="store_true",
+        help="Desactiva la escritura del recorte del Acto 2 en /dev/shm/ar_person.raw.",
+    )
+    parser.add_argument(
+        "--no-flip",
+        action="store_true",
+        help="Desactiva el espejo horizontal de la cámara.",
+    )
+    parser.add_argument(
+        "--no-zone-filter",
+        action="store_true",
+        help="Desactiva el filtro de área de activación y segmenta a todas las personas.",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Ejecuta sin ventana de calibración OpenCV.",
+    )
+    parser.add_argument(
+        "--godot-ip",
+        default=DEFAULT_GODOT_IP,
+        help=f"IP destino de Godot (por defecto {DEFAULT_GODOT_IP}).",
+    )
+    parser.add_argument(
+        "--godot-port",
+        type=int,
+        default=DEFAULT_GODOT_PORT,
+        help=f"Puerto UDP destino en Godot (por defecto {DEFAULT_GODOT_PORT}).",
+    )
+    parser.add_argument(
+        "--listen-port",
+        type=int,
+        default=DEFAULT_LISTEN_PORT,
+        help=f"Puerto UDP para recibir órdenes de Godot (por defecto {DEFAULT_LISTEN_PORT}).",
+    )
+    parser.add_argument(
+        "--udp-format",
+        choices=("json", "binary"),
+        default="json",
+        help="Formato UDP saliente hacia Godot (por defecto json).",
+    )
+    parser.add_argument(
+        "--model",
+        type=Path,
+        default=DEFAULT_MODEL_PATH,
+        help=f"Ruta del modelo .task (por defecto {DEFAULT_MODEL_PATH}).",
+    )
     return parser.parse_args()
 
 
