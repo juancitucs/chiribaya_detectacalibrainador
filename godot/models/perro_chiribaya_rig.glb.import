@@ -4,12 +4,12 @@ importer="scene"
 importer_version=1
 type="PackedScene"
 uid="uid://bljif0wkowetv"
-path="res://.godot/imported/perro_chiribaya_rig.glb-89108d770f9ffb738b9d5f22abe8bc07.scn"
+path="res://.godot/imported/perro_chiribaya_rig.glb-1f3230e4ba74ee0491d43a066d4df09c.scn"
 
 [deps]
 
 source_file="res://models/perro_chiribaya_rig.glb"
-dest_files=["res://.godot/imported/perro_chiribaya_rig.glb-89108d770f9ffb738b9d5f22abe8bc07.scn"]
+dest_files=["res://.godot/imported/perro_chiribaya_rig.glb-1f3230e4ba74ee0491d43a066d4df09c.scn"]
 
 [params]
 

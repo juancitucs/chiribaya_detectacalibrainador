@@ -3,12 +3,12 @@
 importer="mp3"
 type="AudioStreamMP3"
 uid="uid://dxjlkh2tcjw6m"
-path="res://.godot/imported/ladrido_01.mp3-2560c101d7af85ece21597501224f70e.mp3str"
+path="res://.godot/imported/ladrido_01.mp3-3c916f94a6cd01a007fa0193bd3f82f4.mp3str"
 
 [deps]
 
 source_file="res://assets/ladridos/ladrido_01.mp3"
-dest_files=["res://.godot/imported/ladrido_01.mp3-2560c101d7af85ece21597501224f70e.mp3str"]
+dest_files=["res://.godot/imported/ladrido_01.mp3-3c916f94a6cd01a007fa0193bd3f82f4.mp3str"]
 
 [params]
 

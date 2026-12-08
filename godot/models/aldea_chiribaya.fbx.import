@@ -4,12 +4,12 @@ importer="scene"
 importer_version=1
 type="PackedScene"
 uid="uid://cv2s2u4s0hagb"
-path="res://.godot/imported/aldea_chiribaya.fbx-33cf992a07ea3dd6c12369bf37630650.scn"
+path="res://.godot/imported/aldea_chiribaya.fbx-eacd121a57fa240a52b1f2c90a533649.scn"
 
 [deps]
 
 source_file="res://models/aldea_chiribaya.fbx"
-dest_files=["res://.godot/imported/aldea_chiribaya.fbx-33cf992a07ea3dd6c12369bf37630650.scn"]
+dest_files=["res://.godot/imported/aldea_chiribaya.fbx-eacd121a57fa240a52b1f2c90a533649.scn"]
 
 [params]
 

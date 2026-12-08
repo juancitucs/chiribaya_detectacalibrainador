@@ -4,12 +4,12 @@ importer="scene"
 importer_version=1
 type="PackedScene"
 uid="uid://b35dfhh84nbu3"
-path="res://.godot/imported/llama_personaje.fbx-279cf7420fd57610a5b4cc5c976db4e1.scn"
+path="res://.godot/imported/llama_personaje.fbx-383daab2bdb8e338ed68c1243ce1ba09.scn"
 
 [deps]
 
 source_file="res://models/llama_personaje.fbx"
-dest_files=["res://.godot/imported/llama_personaje.fbx-279cf7420fd57610a5b4cc5c976db4e1.scn"]
+dest_files=["res://.godot/imported/llama_personaje.fbx-383daab2bdb8e338ed68c1243ce1ba09.scn"]
 
 [params]
 

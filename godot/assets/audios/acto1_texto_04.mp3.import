@@ -3,12 +3,12 @@
 importer="mp3"
 type="AudioStreamMP3"
 uid="uid://cb708763gxhq1"
-path="res://.godot/imported/acto1_texto_04.mp3-7c56be5b2072cfac5abf17f965c2a0f3.mp3str"
+path="res://.godot/imported/acto1_texto_04.mp3-93b6970d06833c65c07ea8566183b26a.mp3str"
 
 [deps]
 
 source_file="res://assets/audios/acto1_texto_04.mp3"
-dest_files=["res://.godot/imported/acto1_texto_04.mp3-7c56be5b2072cfac5abf17f965c2a0f3.mp3str"]
+dest_files=["res://.godot/imported/acto1_texto_04.mp3-93b6970d06833c65c07ea8566183b26a.mp3str"]
 
 [params]
 

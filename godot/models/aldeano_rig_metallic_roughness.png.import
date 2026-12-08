@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://5p7o414a5oqb"
-path.s3tc="res://.godot/imported/aldeano_rig_metallic_roughness.png-86d1c267b4b2b6e605fb0cda68219add.s3tc.ctex"
+path.s3tc="res://.godot/imported/aldeano_rig_metallic_roughness.png-213f0563549068e682866942fad9fc01.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -15,7 +15,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/aldeano_rig_metallic_roughness.png"
-dest_files=["res://.godot/imported/aldeano_rig_metallic_roughness.png-86d1c267b4b2b6e605fb0cda68219add.s3tc.ctex"]
+dest_files=["res://.godot/imported/aldeano_rig_metallic_roughness.png-213f0563549068e682866942fad9fc01.s3tc.ctex"]
 
 [params]
 

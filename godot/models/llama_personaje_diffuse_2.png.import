@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c3ngiiu2udi85"
-path="res://.godot/imported/llama_personaje_diffuse_2.png-74384a0715e9ead584031d3ed169f062.ctex"
+path="res://.godot/imported/llama_personaje_diffuse_2.png-116e6939a2eb49b07653427ff288c676.ctex"
 metadata={
 "vram_texture": false
 }
@@ -14,7 +14,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/llama_personaje_diffuse_2.png"
-dest_files=["res://.godot/imported/llama_personaje_diffuse_2.png-74384a0715e9ead584031d3ed169f062.ctex"]
+dest_files=["res://.godot/imported/llama_personaje_diffuse_2.png-116e6939a2eb49b07653427ff288c676.ctex"]
 
 [params]
 

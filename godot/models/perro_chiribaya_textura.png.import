@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dc4ijx241k1ow"
-path.s3tc="res://.godot/imported/perro_chiribaya_textura.png-ede80a0aef70303f8bab95b42f7e1994.s3tc.ctex"
+path.s3tc="res://.godot/imported/perro_chiribaya_textura.png-205a47336e3f2e53a0b2486239d02eba.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,7 +12,7 @@ metadata={
 [deps]
 
 source_file="res://models/perro_chiribaya_textura.png"
-dest_files=["res://.godot/imported/perro_chiribaya_textura.png-ede80a0aef70303f8bab95b42f7e1994.s3tc.ctex"]
+dest_files=["res://.godot/imported/perro_chiribaya_textura.png-205a47336e3f2e53a0b2486239d02eba.s3tc.ctex"]
 
 [params]
 

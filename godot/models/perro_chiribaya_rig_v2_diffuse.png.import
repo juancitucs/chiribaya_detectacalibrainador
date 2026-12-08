@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dy7xpduy2kjir"
-path.s3tc="res://.godot/imported/perro_chiribaya_rig_v2_diffuse.png-0a83add7f15fd9550dabcdc9d909ebb3.s3tc.ctex"
+path.s3tc="res://.godot/imported/perro_chiribaya_rig_v2_diffuse.png-650892a172f47b6961a63aa07a7d66b0.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -15,7 +15,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/perro_chiribaya_rig_v2_diffuse.png"
-dest_files=["res://.godot/imported/perro_chiribaya_rig_v2_diffuse.png-0a83add7f15fd9550dabcdc9d909ebb3.s3tc.ctex"]
+dest_files=["res://.godot/imported/perro_chiribaya_rig_v2_diffuse.png-650892a172f47b6961a63aa07a7d66b0.s3tc.ctex"]
 
 [params]
 

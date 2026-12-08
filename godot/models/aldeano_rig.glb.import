@@ -4,12 +4,12 @@ importer="scene"
 importer_version=1
 type="PackedScene"
 uid="uid://crlhepw6fxe4m"
-path="res://.godot/imported/aldeano_rig.glb-f3c1cf1d7eeb2261fd5a27d8181b37f8.scn"
+path="res://.godot/imported/aldeano_rig.glb-7b46f2295099eacc86174501e0e6b557.scn"
 
 [deps]
 
 source_file="res://models/aldeano_rig.glb"
-dest_files=["res://.godot/imported/aldeano_rig.glb-f3c1cf1d7eeb2261fd5a27d8181b37f8.scn"]
+dest_files=["res://.godot/imported/aldeano_rig.glb-7b46f2295099eacc86174501e0e6b557.scn"]
 
 [params]
 

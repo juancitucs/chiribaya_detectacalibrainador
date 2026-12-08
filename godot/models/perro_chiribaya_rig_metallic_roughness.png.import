@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://clgiquna7jr2r"
-path.s3tc="res://.godot/imported/perro_chiribaya_rig_metallic_roughness.png-0f15a59462d5bd670470b98e40b7ec8d.s3tc.ctex"
+path.s3tc="res://.godot/imported/perro_chiribaya_rig_metallic_roughness.png-c4461956c7c00db100369d47bddb5b76.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -15,7 +15,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/perro_chiribaya_rig_metallic_roughness.png"
-dest_files=["res://.godot/imported/perro_chiribaya_rig_metallic_roughness.png-0f15a59462d5bd670470b98e40b7ec8d.s3tc.ctex"]
+dest_files=["res://.godot/imported/perro_chiribaya_rig_metallic_roughness.png-c4461956c7c00db100369d47bddb5b76.s3tc.ctex"]
 
 [params]
 

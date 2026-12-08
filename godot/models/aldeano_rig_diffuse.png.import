@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cwbylu0nmqk8o"
-path.s3tc="res://.godot/imported/aldeano_rig_diffuse.png-95ff987e51e0fad53f2ccb0d56b85a8c.s3tc.ctex"
+path.s3tc="res://.godot/imported/aldeano_rig_diffuse.png-8533d77ca760fca2c77ba6a374694c6a.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -15,7 +15,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/aldeano_rig_diffuse.png"
-dest_files=["res://.godot/imported/aldeano_rig_diffuse.png-95ff987e51e0fad53f2ccb0d56b85a8c.s3tc.ctex"]
+dest_files=["res://.godot/imported/aldeano_rig_diffuse.png-8533d77ca760fca2c77ba6a374694c6a.s3tc.ctex"]
 
 [params]
 

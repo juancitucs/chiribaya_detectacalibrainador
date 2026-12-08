@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bpc4twxgj5l20"
-path="res://.godot/imported/aldea_chiribaya_diffuse_3.png-ddab85383daf26251c2fa6c584d844af.ctex"
+path="res://.godot/imported/aldea_chiribaya_diffuse_3.png-b800b103c1497733ee3e53192a6d9400.ctex"
 metadata={
 "vram_texture": false
 }
@@ -14,7 +14,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/aldea_chiribaya_diffuse_3.png"
-dest_files=["res://.godot/imported/aldea_chiribaya_diffuse_3.png-ddab85383daf26251c2fa6c584d844af.ctex"]
+dest_files=["res://.godot/imported/aldea_chiribaya_diffuse_3.png-b800b103c1497733ee3e53192a6d9400.ctex"]
 
 [params]
 

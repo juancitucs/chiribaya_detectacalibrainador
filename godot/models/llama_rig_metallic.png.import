@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cuyy1d4j21uwd"
-path="res://.godot/imported/llama_rig_metallic.png-45fd44eb13201e8bd48a0b827810dd07.ctex"
+path="res://.godot/imported/llama_rig_metallic.png-d0bb7053fb3feff04d40c6572ae452c8.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://models/llama_rig_metallic.png"
-dest_files=["res://.godot/imported/llama_rig_metallic.png-45fd44eb13201e8bd48a0b827810dd07.ctex"]
+dest_files=["res://.godot/imported/llama_rig_metallic.png-d0bb7053fb3feff04d40c6572ae452c8.ctex"]
 
 [params]
 

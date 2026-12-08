@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ba7jyi5i4rqmf"
-path="res://.godot/imported/llama_rig_diffuse_3.png-30fb9a0f7f1edf61d87b46a69eed6c45.ctex"
+path="res://.godot/imported/llama_rig_diffuse_3.png-c3aec0889e648a53e959bffa4ecf95d3.ctex"
 metadata={
 "vram_texture": false
 }
@@ -14,7 +14,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/llama_rig_diffuse_3.png"
-dest_files=["res://.godot/imported/llama_rig_diffuse_3.png-30fb9a0f7f1edf61d87b46a69eed6c45.ctex"]
+dest_files=["res://.godot/imported/llama_rig_diffuse_3.png-c3aec0889e648a53e959bffa4ecf95d3.ctex"]
 
 [params]
 
