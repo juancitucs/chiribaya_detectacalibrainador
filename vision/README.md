@@ -1,49 +1,78 @@
 # Backend de visión
 
-Unifica la calibración de zona y el tracking de `body-tracking` con la salida RGBA
-en `/dev/shm` de `segmentarPersona`, usando un único modelo **`pose_landmarker_lite.task`**
-de MediaPipe (`output_segmentation_masks=True`).
+Unifica en un único pipeline (`ar_fusionado.py` + `ar_vision/`) la calibración 3D de cámara (PnP/FOV), la homografía 2D de suelo, el tracking de poses con MediaPipe **`pose_landmarker_lite.task`** (`output_segmentation_masks=True`) y la salida RGBA por `/dev/shm` y UDP hacia Godot.
+
+## Arquitectura modular
+
+```text
+vision/
+├── ar_fusionado.py            # CLI y bucle principal del pipeline
+├── ar_vision/
+│   ├── config.py              # constantes, rutas /dev/shm, puertos UDP y estados
+│   ├── calibration.py         # homografía de suelo, estimación focal, solvePnP IPPE y envío UDP 9997
+│   ├── camera.py              # detección V4L2/OpenCV, selector de cámara y normalización de frame
+│   ├── pose.py                # descarga/carga del modelo MediaPipe, gestos y tracking con suavizado
+│   ├── segmentation.py        # recortes RGBA con feathering, canvas 512x512 y escritura atómica en /dev/shm
+│   ├── network.py             # recepción UDP no bloqueante (9998) y envío de poses (9999)
+│   └── ui.py                  # estado interactivo, picker de 4 esquinas, botones, telemetría y minimapa
+└── models/
+    └── pose_landmarker_lite.task
+```
 
 ## Comportamiento por acto
 
 1. **Acto 1 (por defecto)**:
    - Escribe la **cámara completa limpia** (sin UI ni guías de calibración) en
-     `/dev/shm/ar_frame.raw` (`1280x720` RGBA, alfa `255`).
+     `/dev/shm/ar_frame.raw` (`1280x720` RGBA).
    - Escribe la **silueta segmentada** (fondo transparente) en `/dev/shm/ar_seg.raw`
-     para que Godot superponga a la persona como `Sprite3D` y el perro pueda pasar
-     por delante o por detrás.
-   - Detecta personas, mapea el punto medio de los pies al cuadrado `0–100%` mediante
-     homografía y envía los datos por UDP a Godot.
+     para que Godot superponga a la persona como `Sprite3D` (`SegQuad`) y el perro
+     pueda pasar por delante o por detrás.
+   - Detecta personas, mapea el punto medio de los tobillos al cuadrado `0–100%`
+     mediante homografía y envía los datos por UDP (`9999`) a Godot.
 2. **Acto 2**:
-   - Segmenta solo a las personas cuyos pies estén dentro del trapecio calibrado
-     (`in_zone == True`).
+   - Segmenta solo a las personas cuyos pies estén dentro del rectángulo calibrado
+     (`in_zone == True`), salvo que se desactive el filtro de zona.
    - Escribe el recorte en `/dev/shm/ar_frame.raw` y `/dev/shm/ar_seg.raw`
      (`--no-seg-shm` lo desactiva).
    - Compone un canvas fijo `512x512` con la persona recortada, escalada sin
      deformar y con los pies abajo, en `/dev/shm/ar_person.raw`
-     (`--no-person-shm` lo desactiva). Godot lo usa para el `Sprite3D` que camina
-     por la aldea.
+     (`--no-person-shm` lo desactiva). Godot lo usa para el `Sprite3D` (`PersonSprite`)
+     que camina por la aldea.
    - Si nadie está en la zona, escribe un frame transparente.
 
-## Interfaz de calibración (ventana OpenCV)
+## Calibración 3D/2D e interfaz (ventana OpenCV)
 
-La UI solo aparece en la ventana local (`AR Unificado - Calibracion`); nunca se
-dibuja sobre el frame enviado a `/dev/shm`.
+La UI solo aparece en la ventana local (`AR Fusionado - Calibracion y Deteccion`);
+nunca se dibuja sobre los frames escritos en `/dev/shm`.
 
-- Arrastrar las 4 esquinas del trapecio para calibrar la zona del suelo.
-- Minimapa de Godot arriba a la derecha con posiciones proyectadas (`0–100%`).
-- `UI: ON/OFF` o tecla `H` para ocultar/mostrar guías.
-- `ACTO 1: CAMARA COMPLETA` / `ACTO 2: RECORTE EN ZONA` (o tecla `A`).
-- `ZONA: SOLO AREA` / `ZONA: TODOS` (o tecla `Z`).
-- Click izquierdo dentro del trapecio: crear persona simulada; arrastrar para
-  moverla; click derecho: borrar; teclas `1–5`: cambiar estado.
-- `Q` o `ESC` para salir (también `--headless`).
+Al iniciar (sin `--headless`), solicita por consola las medidas físicas del
+rectángulo del suelo en metros (por defecto `2.0 1.5`, editable en vivo) y
+permite seleccionar cámara entre las detectadas.
 
-## UDP no bloqueante
+- **Picker de 4 esquinas**: clic en `Fondo-Izq`, `Fondo-Der`, `Frente-Der`, `Frente-Izq`; luego arrastrar esquinas para ajustar.
+- **Calibración 3D**: estima la distancia focal, resuelve `solvePnP` (`SOLVEPNP_IPPE`) y proyecta la caja 3D sobre el suelo. Botón `ENVIAR CALIB` o tecla `S` la envía a Godot por UDP `9997` (o automático con `--auto-send-calib`).
+- **Ajuste de FOV y medidas**: `FOV -` / `FOV +` (teclas `-` / `+`), `AUTO` (`F`), edición de ancho/largo (`W` / `L` o botones `+/-` en el panel inferior).
+- **Cámara en vivo**: botón `CAM` o tecla `C` para reescanear y rotar entre cámaras activas.
+- **Reiniciar / defecto**: `RECALIBRAR` (`R`) limpia las 4 esquinas; `T` restaura el trapecio por defecto.
+- **Modos y UI**: `UI: ON/OFF` (`H`), `ACTO 1/2` (`A`), `ZONA: SOLO AREA/TODOS` (`Z`).
+- **Personas simuladas**: clic izquierdo dentro de la zona crea una persona simulada; arrastrar para mover; clic derecho o `D`/`Del` elimina; teclas `1–5` cambian su estado (`idle`, `hand_raised`, `both_hands_up`, `crouching`, `waving`).
+- **Salir**: `Q` o `ESC` (o `--headless` para correr sin ventana).
 
-- Recibe órdenes en `0.0.0.0:9998`: `"1"` / `"ACTO_1"` o `"2"` / `"ACTO_2"`.
-- Envía a Godot (`127.0.0.1:9999`) JSON compacto o binario de 16 bytes
-  (`--udp-format binary`):
+## Protocolo UDP
+
+- **Órdenes entrantes (`0.0.0.0:9998`)**: `"1"` / `"ACTO_1"` / `"ACTO1"`, `"2"` / `"ACTO_2"` / `"ACTO2"`, y `"CALIB"` / `"SEND_CALIB"`.
+- **Calibración 3D saliente (`127.0.0.1:9997`)**:
+
+```json
+{
+  "fov": 48.5,
+  "pos": [0.0, 1.35, 2.6],
+  "rot": [-20.0, 0.0, 0.0],
+  "zone_size": [2.0, 1.5]
+}
+```
+
+- **Poses salientes (`127.0.0.1:9999`)**: JSON compacto o binario de 16 bytes por pose en zona (`--udp-format binary`):
 
 ```json
 {
@@ -64,27 +93,25 @@ dibuja sobre el frame enviado a `/dev/shm`.
 ```
 
 `person.fill` es la altura de la persona dentro del canvas (`0–1`) y `person.aspect`
-su relación ancho/alto; Godot escala el `Sprite3D` para que mida 1.7 m reales.
+su relación ancho/alto; Godot escala el `Sprite3D` para que mida `1.7 m` reales.
 
 ## Instalación y ejecución
 
-Python 3.12 con `uv` (hay `pyproject.toml`, `uv.lock` y `.python-version` en esta
-misma carpeta):
+Python 3.12+ con `uv` (`pyproject.toml` y `uv.lock` en esta carpeta):
 
 ```bash
 cd vision
 uv sync
-uv run ar_unico.py
-# o con calibración 3D:
 uv run ar_fusionado.py
 ```
 
+Opciones principales de CLI (`uv run ar_fusionado.py --help` para ver todas):
+
+- `--camera N` / `--no-ask-camera`: fija índice de cámara o usa la detectada sin preguntar.
+- `--zone-width W --zone-length L` / `--no-ask-zone`: fija medidas del rectángulo sin preguntar.
+- `--default-calib`: inicia con el trapecio por defecto en lugar del picker interactivo.
+- `--auto-send-calib`: envía calibración por UDP `9997` automáticamente al modificar las esquinas.
+- `--acto {1,2}` / `--headless`: inicia en Acto 1 o 2 y opcionalmente sin ventana OpenCV.
+
 El modelo `models/pose_landmarker_lite.task` está incluido; si falta, el script lo
 descarga automáticamente desde Google Storage.
-
-## Archivos
-
-- `ar_unico.py`: tracking + segmentación en `/dev/shm` + UDP.
-- `ar_fusionado.py`: calibración 3D de cámara (FOV/Pos/Rot) + tracking + segmentación + UDP.
-- `fov.py`: utilidades de FOV y proyección para Godot.
-- `models/pose_landmarker_lite.task`: modelo MediaPipe PoseLandmarker.

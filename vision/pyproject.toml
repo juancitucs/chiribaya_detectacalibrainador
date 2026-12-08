@@ -1,7 +1,7 @@
 [project]
 name = "ar-unificado"
 version = "0.1.0"
-description = "Script unificado de PoseLandmarker + segmentación en /dev/shm + UDP no bloqueante para Godot"
+description = "Unified AR vision backend: 3D PnP/FOV calibration, PoseLandmarker tracking, RGBA segmentation in /dev/shm, and UDP for Godot"
 requires-python = ">=3.12"
 dependencies = [
     "mediapipe>=1.2.3",

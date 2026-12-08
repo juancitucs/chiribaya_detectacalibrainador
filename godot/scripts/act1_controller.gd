@@ -2,11 +2,11 @@ extends Node3D
 class_name Act1Controller
 
 ## Controlador principal del Acto 1 (Espejo AR):
-## - Aplica calibración de Camera3D por @export o escuchando UDP de fov.py.
+## - Aplica calibración de Camera3D por @export o escuchando UDP de ar_fusionado.py.
 ## - Mantiene la UI completamente oculta (toggle con tecla C) para transmisión limpia.
 ## - Tecla F5: aparece/desaparece el segundo perro corriendo alrededor de (0, 0, 0).
 
-@export_group("Calibración Cámara (fov.py)")
+@export_group("Calibración Cámara (ar_fusionado.py)")
 @export var cam_fov: float = 55.0
 @export var cam_position: Vector3 = Vector3(0.0, 1.35, 2.6)
 @export var cam_rotation_deg: Vector3 = Vector3(-20.0, 0.0, 0.0)
@@ -125,8 +125,8 @@ func _start_udp_listener() -> void:
 		return
 	_listening = true
 	if listen_button:
-		listen_button.text = "Escuchando fov.py (ON)"
-	_update_status_label("Esperando datos de fov.py en UDP:%d..." % udp_listen_port)
+		listen_button.text = "Escuchando ar_fusionado.py (ON)"
+	_update_status_label("Esperando datos de ar_fusionado.py en UDP:%d..." % udp_listen_port)
 
 
 func _stop_udp_listener() -> void:
@@ -135,7 +135,7 @@ func _stop_udp_listener() -> void:
 		_udp.close()
 		_udp = null
 	if listen_button:
-		listen_button.text = "Escuchar fov.py (UDP %d)" % udp_listen_port
+		listen_button.text = "Escuchar ar_fusionado.py (UDP %d)" % udp_listen_port
 	_update_status_label("Escucha detenida")
 
 
@@ -173,9 +173,9 @@ func _poll_udp() -> void:
 			if _runner_instance:
 				_runner_instance.zone_size = runner_zone_size
 
-	_update_status_label("Recibido fov.py")
+	_update_status_label("Recibido ar_fusionado.py")
 	print(
-		"[Act1 fov.py] cam_fov=%.3f | cam_position=Vector3(%.4f, %.4f, %.4f) | cam_rotation_deg=Vector3(%.3f, %.3f, %.3f)"
+		"[Act1 ar_fusionado.py] cam_fov=%.3f | cam_position=Vector3(%.4f, %.4f, %.4f) | cam_rotation_deg=Vector3(%.3f, %.3f, %.3f)"
 		% [new_fov, new_pos.x, new_pos.y, new_pos.z, new_rot.x, new_rot.y, new_rot.z]
 	)
 

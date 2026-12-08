@@ -5,8 +5,11 @@ Proyecto de RA con dos componentes que se comunican por UDP y memoria compartida
 
 ```text
 .
-├── vision/    # tracking, calibración y segmentación (Python 3.12 + MediaPipe)
-└── godot/     # escenas, actores, narración y modelos 3D (Godot 4.7+)
+├── vision/
+│   ├── ar_fusionado.py   # punto de entrada unificado (calibración 3D, tracking, segmentación, UDP)
+│   ├── ar_vision/        # módulos del pipeline (config, calibration, camera, pose, segmentation, network, ui)
+│   └── models/           # pose_landmarker_lite.task (MediaPipe)
+└── godot/                # escenas, actores, narración y modelos 3D (Godot 4.7+)
 ```
 
 ## Arranque rápido
@@ -16,11 +19,16 @@ Proyecto de RA con dos componentes que se comunican por UDP y memoria compartida
 ```bash
 cd vision
 uv sync
-uv run ar_unico.py          # tracking + segmentación
-# o: uv run ar_fusionado.py  # con calibración 3D de cámara
+uv run ar_fusionado.py
 ```
 
-Ver `vision/README.md` para la interfaz de calibración, los actos y el protocolo UDP.
+Opciones útiles para inicio directo sin preguntas por consola:
+
+```bash
+uv run ar_fusionado.py --no-ask-camera --no-ask-zone --default-calib
+```
+
+Ver [vision/README.md](vision/README.md) para la interfaz de calibración 3D/2D, los actos, el selector de cámara y el protocolo UDP.
 
 **2. Experiencia Godot**
 
@@ -28,20 +36,21 @@ Ver `vision/README.md` para la interfaz de calibración, los actos y el protocol
 godot --path godot
 ```
 
-O abrir `godot/project.godot` con Godot 4.7+. Ver `godot/README.md` para controles y estructura.
+O abrir `godot/project.godot` con Godot 4.7+. Ver [godot/README.md](godot/README.md) para controles y estructura.
 
 ## Modelos y recursos binarios
 
 Los modelos 3D, texturas, audios y fuentes **no están versionados**: se mantienen en
 disco para trabajar rápido y se ignoran mediante `.gitignore`. Al clonar en otra
 máquina hay que copiarlos a las mismas rutas; la lista completa está en
-`godot/ASSETS.md`. El único modelo versionado es
+[godot/ASSETS.md](godot/ASSETS.md). El único modelo versionado es
 `vision/models/pose_landmarker_lite.task` (5.6 MB), que además se descarga
 automáticamente si falta.
 
 ## Comunicación entre componentes
 
-- `vision` envía poses y estado a Godot por UDP `127.0.0.1:9999`.
-- `vision` recibe órdenes de acto por UDP `0.0.0.0:9998`.
+- `vision` envía poses, estado y metadatos de recorte (`person`) a Godot por UDP `127.0.0.1:9999`.
+- `vision` envía calibración 3D de cámara (`fov`, `pos`, `rot`, `zone_size`) a Godot por UDP `127.0.0.1:9997`.
+- `vision` recibe órdenes en UDP `0.0.0.0:9998` (`"1"`/`"ACTO_1"`, `"2"`/`"ACTO_2"`, `"CALIB"`/`"SEND_CALIB"`).
 - Los frames RGBA se comparten en `/dev/shm/ar_frame.raw`, `/dev/shm/ar_seg.raw`
   y `/dev/shm/ar_person.raw`.

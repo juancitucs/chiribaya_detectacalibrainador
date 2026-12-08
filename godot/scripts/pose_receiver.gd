@@ -1,7 +1,7 @@
 extends Node
 class_name PoseReceiver
 
-## Escucha el JSON de poses que ar_unico.py envia a UDP 9999.
+## Escucha el JSON de poses que ar_fusionado.py envia a UDP 9999.
 ##
 ## Formato actual:
 ##   {"acto": 1, "poses": [{"id", "state", "hand_raised", "in_zone",
