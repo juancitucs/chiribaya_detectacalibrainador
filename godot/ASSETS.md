@@ -8,6 +8,11 @@ Al clonar el repo en otra máquina, copia estos archivos exactamente en estas ru
 (desde tu copia local de `godot/` o desde el proyecto original). Los nombres ya son
 descriptivos; no hace falta renombrar nada al copiar.
 
+Nota: al importar los modelos, Godot extrae algunas texturas incrustadas y crea
+copias con nombres como `perro_chiribaya_rig_texture_0.png` o `aldea_chiribaya_0.png`
+(contenido idéntico a las versiones `*_diffuse*` de esta lista). Esas copias se
+regeneran solas; no hay que copiarlas a mano.
+
 ## `assets/audios/`
 
 - `acto1_texto_01.mp3` (0.2 MB)
