@@ -1,0 +1,37 @@
+[gd_scene format=3 uid="uid://cyfru4od6mc4l"]
+
+[ext_resource type="Script" uid="uid://c1pg2xk8ktxv3" path="res://scripts/tests/sprite_3d.gd" id="1_p1vb8"]
+[ext_resource type="PackedScene" uid="uid://cv2s2u4s0hagb" path="res://models/aldea_chiribaya.fbx" id="2_0qgjp"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_0qgjp"]
+sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
+ground_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
+
+[sub_resource type="Sky" id="Sky_4xl8d"]
+sky_material = SubResource("ProceduralSkyMaterial_0qgjp")
+
+[sub_resource type="Environment" id="Environment_oot4f"]
+background_mode = 2
+sky = SubResource("Sky_4xl8d")
+glow_enabled = true
+
+[node name="Act2Test" type="Node3D" unique_id=1307055791]
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1347106865]
+transform = Transform3D(-0.8660254, -0.43301278, 0.25, 0, 0.49999997, 0.86602545, -0.50000006, 0.75, -0.43301266, 0, 0, 0)
+shadow_enabled = true
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=686897418]
+environment = SubResource("Environment_oot4f")
+
+[node name="Camera3D" type="Camera3D" parent="." unique_id=1658080603]
+transform = Transform3D(1, 0, 0, 0, 0.8855985, 0.46445167, 0, -0.46445167, 0.8855985, 0, 2.780658, 4.2999554)
+
+[node name="Sprite3D" type="Sprite3D" parent="." unique_id=1903916413]
+transform = Transform3D(0.983845, 0, 0.17902245, 0, 1, 0, -0.17902245, 0, 0.983845, -0.13596165, 2.266426, 1.0151591)
+script = ExtResource("1_p1vb8")
+
+[node name="aldea_chiribaya" parent="." unique_id=328223088 instance=ExtResource("2_0qgjp")]
+transform = Transform3D(30, 0, 0, 0, 30, 0, 0, 0, 30, -2.955, 2.313, 0.286)
+
+[editable path="aldea_chiribaya"]

@@ -1,0 +1,143 @@
+[gd_scene format=3 uid="uid://c3funq5lrtbgd"]
+
+[ext_resource type="Script" uid="uid://bsdg7y5mmy18s" path="res://scripts/act1_controller.gd" id="1_act1"]
+[ext_resource type="Script" uid="uid://b07q1p7in8t0k" path="res://scripts/ar_camera_feed.gd" id="2_feed"]
+[ext_resource type="Shader" uid="uid://c7apkcwbhpj77" path="res://shaders/shadow_floor.gdshader" id="3_shd"]
+[ext_resource type="PackedScene" uid="uid://cpbpon7aguy64" path="res://entities/perro_chiribaya.tscn" id="4_dog"]
+[ext_resource type="Script" uid="uid://3iyr80vlh3fi" path="res://scripts/seg_quad.gd" id="5_seg"]
+[ext_resource type="Script" uid="uid://docht5cracd6f" path="res://scripts/pose_receiver.gd" id="6_pose"]
+[ext_resource type="Script" uid="uid://bc56gk81ws015" path="res://scripts/fade.gd" id="7_fade"]
+
+[sub_resource type="Environment" id="Environment_ar"]
+ambient_light_source = 2
+ambient_light_color = Color(1, 1, 1, 1)
+ambient_light_energy = 0.55
+tonemap_mode = 2
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_floor"]
+render_priority = 0
+shader = ExtResource("3_shd")
+shader_parameter/shadow_color = Color(0, 0, 0, 1)
+shader_parameter/shadow_opacity = 0.48
+shader_parameter/shadow_max_opacity = 0.78
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_floor"]
+size = Vector2(40, 40)
+
+[sub_resource type="WorldBoundaryShape3D" id="WorldBoundaryShape3D_floor"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+bg_color = Color(0.08, 0.09, 0.12, 0.88)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="Acto1" type="Node3D" unique_id=427796542]
+script = ExtResource("1_act1")
+
+[node name="PoseReceiver" type="Node" parent="." unique_id=493847862]
+script = ExtResource("6_pose")
+
+[node name="Fade" type="CanvasLayer" parent="." unique_id=1052062005]
+layer = 100
+script = ExtResource("7_fade")
+
+[node name="BackgroundLayer" type="CanvasLayer" parent="." unique_id=1593047981]
+layer = 0
+
+[node name="CameraFeed" type="TextureRect" parent="BackgroundLayer" unique_id=414733059]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("2_feed")
+
+[node name="AR3DLayer" type="CanvasLayer" parent="." unique_id=107508442]
+
+[node name="SubViewportContainer" type="SubViewportContainer" parent="AR3DLayer" unique_id=1427084076]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+stretch = true
+
+[node name="ARViewport" type="SubViewport" parent="AR3DLayer/SubViewportContainer" unique_id=881682196]
+own_world_3d = true
+transparent_bg = true
+handle_input_locally = false
+msaa_3d = 2
+size = Vector2i(1280, 720)
+render_target_update_mode = 4
+
+[node name="World3D" type="Node3D" parent="AR3DLayer/SubViewportContainer/ARViewport" unique_id=1841324340]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D" unique_id=785160510]
+environment = SubResource("Environment_ar")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D" unique_id=1834839850]
+transform = Transform3D(-0.8660254, -0.43301278, 0.25, 0, 0.5, 0.8660254, -0.5, 0.75, -0.4330127, 0, 4, 0)
+shadow_enabled = true
+shadow_blur = 5.19
+
+[node name="ShadowFloor" type="StaticBody3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D" unique_id=1084661418]
+
+[node name="FloorMesh" type="MeshInstance3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D/ShadowFloor" unique_id=365634056]
+material_override = SubResource("ShaderMaterial_floor")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_floor")
+
+[node name="FloorCollision" type="CollisionShape3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D/ShadowFloor" unique_id=185699801]
+shape = SubResource("WorldBoundaryShape3D_floor")
+
+[node name="Camera3D" type="Camera3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D" unique_id=1332653234]
+transform = Transform3D(1, 0, 0, 0, 0.9396926, 0.34202015, 0, -0.34202015, 0.9396926, 0, 1.35, 2.6)
+current = true
+fov = 55.0
+
+[node name="SegQuad" type="Sprite3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D/Camera3D" unique_id=1812885936]
+script = ExtResource("5_seg")
+
+[node name="PerroChiribaya" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D" unique_id=1856029545 instance=ExtResource("4_dog")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.06263912, 0)
+
+[node name="CalibrationUILayer" type="CanvasLayer" parent="." unique_id=421632824]
+layer = 10
+visible = false
+
+[node name="PanelContainer" type="PanelContainer" parent="CalibrationUILayer" unique_id=111762685]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -280.0
+offset_top = 12.0
+offset_right = -12.0
+offset_bottom = 136.0
+grow_horizontal = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="VBoxContainer" type="VBoxContainer" parent="CalibrationUILayer/PanelContainer" unique_id=266324786]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ListenButton" type="Button" parent="CalibrationUILayer/PanelContainer/VBoxContainer" unique_id=64293143]
+layout_mode = 2
+toggle_mode = true
+text = "Escuchar fov.py (UDP 9997)"
+
+[node name="StatusLabel" type="Label" parent="CalibrationUILayer/PanelContainer/VBoxContainer" unique_id=1237008677]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Listo"
+
+[node name="ResetButton" type="Button" parent="CalibrationUILayer/PanelContainer/VBoxContainer" unique_id=1742006663]
+layout_mode = 2
+text = "Aplicar @export"

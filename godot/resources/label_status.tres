@@ -1,0 +1,11 @@
+[gd_resource type="LabelSettings" format=3 uid="uid://dyr3j58dwtqfp"]
+
+[ext_resource type="FontFile" uid="uid://cwexoxu886g0e" path="res://assets/font/baltimore/BaltimoreTypewriterBold Beveled.ttf" id="1_font"]
+
+[resource]
+font = ExtResource("1_font")
+font_size = 14
+font_color = Color(1, 1, 1, 0.95)
+outline_size = 4
+outline_color = Color(0, 0, 0, 1)
+shadow_color = Color(0, 0, 0, 0.8)

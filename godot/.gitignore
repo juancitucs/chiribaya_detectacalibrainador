@@ -1,0 +1,11 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+/export/
+/builds/
+
+# Referencias externas (symlinks a otros proyectos)
+REFERENCIA/
+
+# Archivos comprimidos locales redundantes
+*.zip

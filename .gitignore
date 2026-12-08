@@ -1,2 +1,73 @@
+# Python & uv
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Godot 4+ (caché y exportaciones)
+.godot/
+android/
+export/
+builds/
+*.tmp
+*.bak
+*.apk
+*.aab
+*.pck
+*.x86_64
+*.exe
+
+# Binarios pesados: se mantienen en disco, NO se versionan.
+# Ver godot/ASSETS.md para saber qué copiar en un clone nuevo.
+*.glb
+*.gltf
+*.fbx
+*.blend
+*.obj
+*.dae
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.tga
+*.exr
+*.hdr
+*.mp3
+*.wav
+*.ogg
+*.ttf
+*.otf
+# Variantes en mayúsculas (Git ignore distingue mayúsculas en Linux)
+*.GLB
+*.FBX
+*.BLEND
+*.PNG
+*.JPG
+*.JPEG
+*.MP3
+*.WAV
+*.OGG
+*.TTF
+*.OTF
+
+# Referencias externas (symlinks locales) y archivos redundantes
+REFERENCIA/
+*.zip
+*.7z
+*.tar.gz
+
+# OS & editores
+.DS_Store
+Thumbs.db
+*.swp
+*~

@@ -1,0 +1,22 @@
+# Normalizar finales de línea en archivos de texto
+* text=auto
+
+*.py text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.svg text eol=lf
+
+# Godot (texto)
+*.gd text eol=lf
+*.gdshader text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.godot text eol=lf
+*.import text eol=lf
+*.uid text eol=lf
+*.cfg text eol=lf
+
+# Nota: los binarios (.glb/.fbx/.blend/.png/.jpg/.mp3/.ttf/...) NO se
+# versionan ni usan Git LFS. Permanecen en disco y se ignoran (ver .gitignore).

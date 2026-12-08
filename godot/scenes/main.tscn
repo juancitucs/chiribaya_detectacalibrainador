@@ -1,0 +1,133 @@
+[gd_scene format=3 uid="uid://1btqn8ub7a4e"]
+
+[ext_resource type="Script" uid="uid://bbpqioer7ocrw" path="res://scripts/main_controller.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://docht5cracd6f" path="res://scripts/pose_receiver.gd" id="2_pose"]
+[ext_resource type="Script" uid="uid://bc56gk81ws015" path="res://scripts/fade.gd" id="3_fade"]
+[ext_resource type="LabelSettings" uid="uid://mwxoq0juuxq5" path="res://resources/LABEL_GENERICO_PEQUEÑO.tres" id="5_tbgi4"]
+[ext_resource type="LabelSettings" uid="uid://dmqud8hfhmrnd" path="res://resources/LABELGENERICO.res" id="5_tefeu"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bottom"]
+bg_color = Color(0.04, 0.04, 0.04, 0.42)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 1, 1, 0.18)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_progress_bg"]
+bg_color = Color(1, 1, 1, 0.2)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_progress_fill"]
+bg_color = Color(1, 1, 1, 0.95)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[node name="main" type="Node3D" unique_id=1002980316]
+script = ExtResource("1_main")
+
+[node name="PoseReceiver" type="Node" parent="." unique_id=1058567921]
+script = ExtResource("2_pose")
+
+[node name="Fade" type="CanvasLayer" parent="." unique_id=215447624]
+layer = 100
+script = ExtResource("3_fade")
+
+[node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="." unique_id=2019533239]
+
+[node name="UI" type="CanvasLayer" parent="." unique_id=2133415348]
+
+[node name="SlidesClip" type="Control" parent="UI" unique_id=598894458]
+clip_contents = true
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="SlideA" type="Sprite2D" parent="UI/SlidesClip" unique_id=975780053]
+texture_filter = 2
+position = Vector2(640, 360)
+
+[node name="SlideB" type="Sprite2D" parent="UI/SlidesClip" unique_id=283232906]
+modulate = Color(1, 1, 1, 0)
+texture_filter = 2
+position = Vector2(640, 360)
+
+[node name="TopTitle" type="Label" parent="UI" unique_id=1192154703]
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 28.0
+offset_top = 18.0
+offset_right = -28.0
+offset_bottom = 58.0
+grow_horizontal = 2
+text = "EXPERIENCIA CHIRIBAYA"
+label_settings = ExtResource("5_tefeu")
+
+[node name="BottomPanel" type="PanelContainer" parent="UI" unique_id=408053836]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 100.0
+offset_top = -138.0
+offset_right = -100.0
+offset_bottom = -18.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_bottom")
+
+[node name="MarginContainer" type="MarginContainer" parent="UI/BottomPanel" unique_id=567864008]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 10
+
+[node name="VBoxContainer" type="VBoxContainer" parent="UI/BottomPanel/MarginContainer" unique_id=2111073055]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="NarrativeLabel" type="Label" parent="UI/BottomPanel/MarginContainer/VBoxContainer" unique_id=686067128]
+custom_minimum_size = Vector2(0, 68)
+layout_mode = 2
+size_flags_vertical = 3
+text = "..."
+label_settings = ExtResource("5_tefeu")
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="FooterRow" type="HBoxContainer" parent="UI/BottomPanel/MarginContainer/VBoxContainer" unique_id=361549342]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="StatusLabel" type="Label" parent="UI/BottomPanel/MarginContainer/VBoxContainer/FooterRow" unique_id=1263772577]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Acércate al área para iniciar la experiencia"
+label_settings = ExtResource("5_tbgi4")
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HoldProgress" type="ProgressBar" parent="UI/BottomPanel/MarginContainer/VBoxContainer/FooterRow" unique_id=881483283]
+visible = false
+custom_minimum_size = Vector2(180, 8)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_styles/background = SubResource("StyleBoxFlat_progress_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_progress_fill")
+max_value = 2.0
+show_percentage = false
