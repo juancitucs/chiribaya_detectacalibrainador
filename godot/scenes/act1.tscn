@@ -13,6 +13,14 @@ ambient_light_source = 2
 ambient_light_color = Color(1, 1, 1, 1)
 ambient_light_energy = 0.55
 tonemap_mode = 2
+ssao_enabled = true
+ssao_radius = 0.35
+ssao_intensity = 2.0
+ssao_power = 1.6
+ssao_detail = 0.6
+ssao_horizon = 0.06
+ssao_sharpness = 0.98
+ssao_light_affect = 0.35
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_floor"]
 render_priority = 0
@@ -86,7 +94,11 @@ environment = SubResource("Environment_ar")
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D" unique_id=1834839850]
 transform = Transform3D(-0.8660254, -0.43301278, 0.25, 0, 0.5, 0.8660254, -0.5, 0.75, -0.4330127, 0, 4, 0)
 shadow_enabled = true
-shadow_blur = 5.19
+shadow_bias = 0.008
+shadow_normal_bias = 0.25
+shadow_blur = 1.6
+directional_shadow_mode = 0
+directional_shadow_max_distance = 14.0
 
 [node name="ShadowFloor" type="StaticBody3D" parent="AR3DLayer/SubViewportContainer/ARViewport/World3D" unique_id=1084661418]
 
