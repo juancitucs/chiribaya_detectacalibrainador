@@ -1,20 +1,24 @@
 # Backend de visión
 
-Unifica en un único pipeline (`ar_fusionado.py` + `ar_vision/`) la calibración 3D de cámara (PnP/FOV), la homografía 2D de suelo, el tracking de poses con MediaPipe **`pose_landmarker_lite.task`** (`output_segmentation_masks=True`) y la salida RGBA por `/dev/shm` y UDP hacia Godot.
+Unifica en un único pipeline (`main.py` + `ar_vision/`) la calibración 3D de cámara (PnP/FOV), la homografía 2D de suelo, el tracking de poses con MediaPipe **`pose_landmarker_lite.task`** (`output_segmentation_masks=True`) y la salida RGBA por `/dev/shm` y UDP hacia Godot.
 
 ## Arquitectura modular
 
 ```text
 vision/
-├── ar_fusionado.py            # CLI y bucle principal del pipeline
+├── main.py                    # punto de entrada principal (`uv run main.py`)
 ├── ar_vision/
+│   ├── __main__.py            # soporte para `python -m ar_vision`
+│   ├── cli.py                 # argumentos CLI y bucle principal del pipeline
 │   ├── config.py              # constantes, rutas /dev/shm, puertos UDP y estados
-│   ├── calibration.py         # homografía de suelo, estimación focal, solvePnP IPPE y envío UDP 9997
-│   ├── camera.py              # detección V4L2/OpenCV, selector de cámara y normalización de frame
-│   ├── pose.py                # descarga/carga del modelo MediaPipe, gestos y tracking con suavizado
-│   ├── segmentation.py        # recortes RGBA con feathering, canvas 512x512 y escritura atómica en /dev/shm
+│   ├── calibration.py         # homografía, solvePnP IPPE, persistencia JSON y envío UDP 9997
+│   ├── camera.py              # detección V4L2/OpenCV, selector, modo --sim y --video
+│   ├── pose.py                # descarga atómica/carga del modelo MediaPipe, gestos y tracking
+│   ├── segmentation.py        # recortes RGBA con feathering, canvas 512x512 y /dev/shm
 │   ├── network.py             # recepción UDP no bloqueante (9998) y envío de poses (9999)
 │   └── ui.py                  # estado interactivo, picker de 4 esquinas, botones, telemetría y minimapa
+├── tests/
+│   └── test_vision.py         # pruebas unitarias (`uv run python -m unittest`)
 └── models/
     └── pose_landmarker_lite.task
 ```
@@ -45,12 +49,10 @@ vision/
 La UI solo aparece en la ventana local (`AR Fusionado - Calibracion y Deteccion`);
 nunca se dibuja sobre los frames escritos en `/dev/shm`.
 
-Al iniciar (sin `--headless`), solicita por consola las medidas físicas del
-rectángulo del suelo en metros (por defecto `2.0 1.5`, editable en vivo) y
-permite seleccionar cámara entre las detectadas.
+Al iniciar, elige automáticamente la mejor cámara activa e inicia con la última calibración guardada (`.ar_calibration.json`) o con el trapecio por defecto, sin bloquear la consola. Las medidas físicas (`2.0 x 1.5` m por defecto) y la cámara pueden ajustarse en vivo desde la ventana.
 
-- **Picker de 4 esquinas**: clic en `Fondo-Izq`, `Fondo-Der`, `Frente-Der`, `Frente-Izq`; luego arrastrar esquinas para ajustar.
-- **Calibración 3D**: estima la distancia focal, resuelve `solvePnP` (`SOLVEPNP_IPPE`) y proyecta la caja 3D sobre el suelo. Botón `ENVIAR CALIB` o tecla `S` la envía a Godot por UDP `9997` (o automático con `--auto-send-calib`).
+- **Picker de 4 esquinas**: arrastra las esquinas o pulsa `RECALIBRAR` (`R`) para marcar `Fondo-Izq`, `Fondo-Der`, `Frente-Der`, `Frente-Izq`.
+- **Calibración 3D**: estima la distancia focal, resuelve `solvePnP` (`SOLVEPNP_IPPE`) y proyecta la caja 3D sobre el suelo. Botón `ENVIAR CALIB` o tecla `S` la envía a Godot por UDP `9997` y la guarda para próximos arranques (o automático con `--auto-send-calib`).
 - **Ajuste de FOV y medidas**: `FOV -` / `FOV +` (teclas `-` / `+`), `AUTO` (`F`), edición de ancho/largo (`W` / `L` o botones `+/-` en el panel inferior).
 - **Cámara en vivo**: botón `CAM` o tecla `C` para reescanear y rotar entre cámaras activas.
 - **Reiniciar / defecto**: `RECALIBRAR` (`R`) limpia las 4 esquinas; `T` restaura el trapecio por defecto.
@@ -102,16 +104,32 @@ Python 3.12+ con `uv` (`pyproject.toml` y `uv.lock` en esta carpeta):
 ```bash
 cd vision
 uv sync
-uv run ar_fusionado.py
+uv run main
 ```
 
-Opciones principales de CLI (`uv run ar_fusionado.py --help` para ver todas):
+También funciona con `main.py`, como script `ar-vision` o como módulo:
 
-- `--camera N` / `--no-ask-camera`: fija índice de cámara o usa la detectada sin preguntar.
-- `--zone-width W --zone-length L` / `--no-ask-zone`: fija medidas del rectángulo sin preguntar.
-- `--default-calib`: inicia con el trapecio por defecto en lugar del picker interactivo.
+```bash
+uv run main.py
+uv run ar-vision
+uv run python -m ar_vision
+```
+
+Opciones principales de CLI (`uv run main.py --help` para ver todas):
+
+- `--camera N` / `--list-cameras`: fija índice de cámara o lista las detectadas.
+- `--sim` / `--video RUTA`: ejecuta sin cámara física (personas simuladas) o con un video en bucle.
+- `--zone-width W --zone-length L`: fija medidas del rectángulo en metros.
+- `--picker` / `--default-calib`: fuerza el picker vacío desde cero o el trapecio por defecto ignorando la calibración guardada.
+- `--ask-camera` / `--ask-zone`: activa las preguntas interactivas por consola al iniciar.
 - `--auto-send-calib`: envía calibración por UDP `9997` automáticamente al modificar las esquinas.
 - `--acto {1,2}` / `--headless`: inicia en Acto 1 o 2 y opcionalmente sin ventana OpenCV.
+
+Para correr las pruebas unitarias:
+
+```bash
+uv run python -m unittest discover -s tests -v
+```
 
 El modelo `models/pose_landmarker_lite.task` está incluido; si falta, el script lo
 descarga automáticamente desde Google Storage.

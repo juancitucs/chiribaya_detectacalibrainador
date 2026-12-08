@@ -13,7 +13,9 @@ def poll_udp_commands(
     while True:
         try:
             data, _ = recv_sock.recvfrom(256)
-        except BlockingIOError:
+        except (BlockingIOError, InterruptedError):
+            break
+        except OSError:
             break
 
         cmd = data.decode("utf-8", errors="ignore").strip().upper()
@@ -27,6 +29,15 @@ def poll_udp_commands(
             ui.acto = 2
         elif cmd in ("CALIB", "SEND_CALIB"):
             ui.request_send_calibration()
+
+
+def _safe_sendto(sock: socket.socket, data: bytes, addr: tuple[str, int]) -> None:
+    try:
+        sock.sendto(data, addr)
+    except OSError:
+        # El receptor (Godot) puede no estar escuchando todavia.
+        pass
+
 
 def send_udp_payload(
     send_sock: socket.socket,
@@ -42,7 +53,8 @@ def send_udp_payload(
                 pct_x, pct_z = pose["zone_pct"]
                 pid = float(pose["id"])
                 state_id = float(STATE_TO_ID.get(pose["state"], 0))
-                send_sock.sendto(
+                _safe_sendto(
+                    send_sock,
                     struct.pack("ffff", float(pct_x), float(pct_z), pid, state_id),
                     godot_addr,
                 )
@@ -52,4 +64,4 @@ def send_udp_payload(
     if acto == 2 and person_meta is not None:
         payload["person"] = person_meta
     packet = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    send_sock.sendto(packet, godot_addr)
+    _safe_sendto(send_sock, packet, godot_addr)

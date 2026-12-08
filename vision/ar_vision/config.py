@@ -11,6 +11,7 @@ MODEL_URL = (
 DEFAULT_MODEL_PATH = (
     Path(__file__).resolve().parent.parent / "models" / "pose_landmarker_lite.task"
 )
+DEFAULT_CALIB_FILE = Path(__file__).resolve().parent.parent / ".ar_calibration.json"
 
 DEFAULT_SHM_RAW = Path("/dev/shm/ar_frame.raw")
 DEFAULT_SEG_SHM_RAW = Path("/dev/shm/ar_seg.raw")

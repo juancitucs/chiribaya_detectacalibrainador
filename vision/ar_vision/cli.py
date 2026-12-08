@@ -1,4 +1,4 @@
-"""AR pipeline entry point."""
+"""CLI and main loop for the AR vision pipeline."""
 
 from __future__ import annotations
 
@@ -12,15 +12,18 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
-from ar_vision.calibration import send_calibration_udp
-from ar_vision.camera import (
+from .calibration import load_calibration_file, save_calibration_file, send_calibration_udp
+from .camera import (
     CameraInfo,
+    SimCameraCapture,
+    VideoFileCapture,
     discover_cameras,
     open_camera,
     prepare_clean_frame,
     prompt_camera_choice,
 )
-from ar_vision.config import (
+from .config import (
+    DEFAULT_CALIB_FILE,
     DEFAULT_CALIB_PORT,
     DEFAULT_CAMERA_INDEX,
     DEFAULT_FPS,
@@ -44,20 +47,20 @@ from ar_vision.config import (
     STATE_IDLE,
     STATE_WAVING,
 )
-from ar_vision.network import poll_udp_commands, send_udp_payload
-from ar_vision.pose import (
+from .network import poll_udp_commands, send_udp_payload
+from .pose import (
     create_landmarker,
     ensure_model,
     get_body_state,
     get_foot_pos,
     track_pose,
 )
-from ar_vision.segmentation import (
+from .segmentation import (
     build_cutout_rgba,
     build_person_canvas,
     write_shm_frame,
 )
-from ar_vision.ui import (
+from .ui import (
     UnifiedARState,
     create_minimap,
     draw_calibration_ui,
@@ -65,16 +68,22 @@ from ar_vision.ui import (
     prompt_zone_size,
 )
 
+MAX_CONSECUTIVE_READ_FAILURES = 30
+
 
 def _select_initial_camera(
-    args: argparse.Namespace, cameras: list[CameraInfo]
+    args: argparse.Namespace,
+    cameras: list[CameraInfo],
+    preferred_camera: int | None = None,
 ) -> tuple[int, list[CameraInfo]]:
     if args.camera is not None:
         return args.camera, cameras
 
     available_ids = [c.index for c in cameras if c.active]
     external_ids = [idx for idx in available_ids if idx != 0]
-    if DEFAULT_CAMERA_INDEX in available_ids:
+    if preferred_camera is not None and preferred_camera in available_ids:
+        default_cam = preferred_camera
+    elif DEFAULT_CAMERA_INDEX in available_ids:
         default_cam = DEFAULT_CAMERA_INDEX
     elif external_ids:
         default_cam = external_ids[0]
@@ -85,7 +94,7 @@ def _select_initial_camera(
     else:
         default_cam = DEFAULT_CAMERA_INDEX
 
-    if not args.no_ask_camera and not args.headless and cameras:
+    if args.ask_camera and not args.headless and cameras:
         return prompt_camera_choice(
             cameras,
             default_cam,
@@ -98,9 +107,13 @@ def _select_initial_camera(
 
 
 def _handle_camera_switch(
-    cap: cv2.VideoCapture, ui: UnifiedARState, args: argparse.Namespace
-) -> tuple[cv2.VideoCapture, np.ndarray | None]:
+    cap: object, ui: UnifiedARState, args: argparse.Namespace
+) -> tuple[object, np.ndarray | None]:
     ui.pending_switch_camera = None
+    if args.sim or args.video is not None:
+        ui.set_status("Cambio de camara deshabilitado en modo --sim / --video")
+        return cap, None
+
     ui.cameras = discover_cameras(
         target_width=args.width,
         target_height=args.height,
@@ -340,7 +353,7 @@ def _handle_keypress(key: int, ui: UnifiedARState) -> bool:
         ui.set_selected_state(STATE_CROUCHING)
     elif key == ord("5"):
         ui.set_selected_state(STATE_WAVING)
-    elif key in (ord("d"), ord("D"), 127):
+    elif key in (ord("d"), ord("D"), 8, 127):
         ui.delete_selected_simulated()
     return True
 
@@ -351,30 +364,38 @@ def _resolve_shm_pair(disabled: bool, path: Path) -> tuple[Path | None, Path | N
     return path, path.with_suffix(".tmp")
 
 
-def run(args: argparse.Namespace) -> int:
-    zone_width_m = (
-        args.zone_width if args.zone_width is not None else DEFAULT_ZONE_WIDTH_M
-    )
-    zone_length_m = (
-        args.zone_length if args.zone_length is not None else DEFAULT_ZONE_LENGTH_M
-    )
-    should_ask = (
-        not args.no_ask_zone
-        and not args.headless
-        and args.zone_width is None
-        and args.zone_length is None
-    )
-    if should_ask:
-        zone_width_m, zone_length_m = prompt_zone_size(zone_width_m, zone_length_m)
+def _print_cameras(cameras: list[CameraInfo]) -> None:
+    if not cameras:
+        print("No se detectaron camaras.")
+        return
+    print("Camaras detectadas:")
+    for cam in cameras:
+        if cam.active:
+            fmt = "MJPG" if cam.supports_mjpg else "RAW"
+            print(f"  [{cam.index}] {cam.name} — {cam.width}x{cam.height} @ {cam.fps:.0f}fps ({fmt})")
+        else:
+            print(f"  [{cam.index}] {cam.name} — sin emisor activo")
 
-    cameras = discover_cameras(
-        target_width=args.width,
-        target_height=args.height,
-        target_fps=args.fps,
-        use_mjpg=not args.no_mjpg,
-    )
-    camera_index, cameras = _select_initial_camera(args, cameras)
-    model_path = ensure_model(args.model)
+
+def _open_input_source(
+    args: argparse.Namespace,
+    cameras: list[CameraInfo],
+    camera_index: int,
+) -> object | None:
+    if args.sim:
+        print(f"Modo simulacion sin camara ({args.width}x{args.height} @ {args.fps}fps)")
+        return SimCameraCapture(args.width, args.height, args.fps)
+
+    if args.video is not None:
+        if not args.video.is_file():
+            print(f"Error: no existe el archivo de video '{args.video}'.", file=sys.stderr)
+            return None
+        cap = VideoFileCapture(args.video, fallback_fps=args.fps)
+        if not cap.isOpened():
+            print(f"Error: no se pudo abrir el video '{args.video}'.", file=sys.stderr)
+            return None
+        print(f"Usando video en bucle: {args.video}")
+        return cap
 
     cap = open_camera(
         camera_index=camera_index,
@@ -384,62 +405,137 @@ def run(args: argparse.Namespace) -> int:
         use_mjpg=not args.no_mjpg,
     )
     if not cap.isOpened():
+        cap.release()
+        _print_cameras(cameras)
         print(
-            f"Error: no se pudo abrir la camara (indice {camera_index}).",
+            f"Error: no se pudo abrir la camara (indice {camera_index}). "
+            "Usa --camera N, --video <ruta> o --sim para iniciar sin camara.",
             file=sys.stderr,
         )
+        return None
+    return cap
+
+
+def run(args: argparse.Namespace) -> int:
+    if args.list_cameras:
+        cameras = discover_cameras(
+            target_width=args.width,
+            target_height=args.height,
+            target_fps=args.fps,
+            use_mjpg=not args.no_mjpg,
+        )
+        _print_cameras(cameras)
+        return 0
+
+    saved_calib = (
+        None
+        if (args.no_saved_calib or args.picker or args.default_calib)
+        else load_calibration_file(args.calib_file)
+    )
+
+    zone_width_m = (
+        args.zone_width
+        if args.zone_width is not None
+        else (saved_calib["zone_width_m"] if saved_calib else DEFAULT_ZONE_WIDTH_M)
+    )
+    zone_length_m = (
+        args.zone_length
+        if args.zone_length is not None
+        else (saved_calib["zone_length_m"] if saved_calib else DEFAULT_ZONE_LENGTH_M)
+    )
+    if (
+        args.ask_zone
+        and not args.headless
+        and args.zone_width is None
+        and args.zone_length is None
+    ):
+        zone_width_m, zone_length_m = prompt_zone_size(zone_width_m, zone_length_m)
+
+    cameras: list[CameraInfo] = []
+    camera_index = args.camera if args.camera is not None else DEFAULT_CAMERA_INDEX
+    if not args.sim and args.video is None:
+        cameras = discover_cameras(
+            target_width=args.width,
+            target_height=args.height,
+            target_fps=args.fps,
+            use_mjpg=not args.no_mjpg,
+        )
+        preferred_cam = saved_calib.get("camera_index") if saved_calib else None
+        camera_index, cameras = _select_initial_camera(args, cameras, preferred_cam)
+
+    model_path = ensure_model(args.model)
+
+    cap = _open_input_source(args, cameras, camera_index)
+    if cap is None:
         return 1
 
-    recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    recv_sock.bind(("0.0.0.0", args.listen_port))
-    recv_sock.setblocking(False)
-
-    send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    calib_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    godot_addr = (args.godot_ip, args.godot_port)
-    calib_addr = (args.godot_ip, args.calib_port)
-
+    recv_sock: socket.socket | None = None
+    send_sock: socket.socket | None = None
+    calib_sock: socket.socket | None = None
     shm_paths = (
         _resolve_shm_pair(args.no_shm, args.shm_path),
         _resolve_shm_pair(args.no_seg_shm, args.seg_shm_path),
         _resolve_shm_pair(args.no_person_shm, args.person_shm_path),
     )
-
-    ui = UnifiedARState(
-        args.width,
-        args.height,
-        zone_width_m=zone_width_m,
-        zone_length_m=zone_length_m,
-        initial_acto=args.acto,
-        zone_filter=not args.no_zone_filter,
-        start_empty_calib=not args.default_calib,
-        cameras=cameras,
-        camera_index=camera_index,
-    )
-    window_name = "AR Fusionado - Calibracion y Deteccion"
-    if not args.headless:
-        cv2.namedWindow(window_name)
-        cv2.setMouseCallback(window_name, ui.on_mouse)
-
-    tracked_poses: dict[int, tuple[float, float]] = {}
-    start_ns = time.monotonic_ns()
-    last_ts_ms = 0
-
-    print(f"Modelo: {model_path}")
-    print(f"Zona fisica: {zone_width_m:.2f}m x {zone_length_m:.2f}m")
-    print(
-        f"Escuchando ordenes UDP en 0.0.0.0:{args.listen_port} ('1'/'ACTO_1', '2'/'ACTO_2', 'CALIB')"
-    )
-    print(f"Poses ({args.udp_format.upper()}) -> {godot_addr[0]}:{godot_addr[1]}")
-    print(f"Calibracion 3D (boton ENVIAR CALIB o [S]) -> {calib_addr[0]}:{calib_addr[1]}")
-    if shm_paths[0][0] is not None:
-        print(f"SHM frame: {args.width}x{args.height} RGBA en {shm_paths[0][0]}")
-    if shm_paths[1][0] is not None:
-        print(f"SHM segmentado: {args.width}x{args.height} RGBA en {shm_paths[1][0]}")
-    if shm_paths[2][0] is not None:
-        print(f"SHM recorte Acto 2: {PERSON_CANVAS}x{PERSON_CANVAS} RGBA en {shm_paths[2][0]}")
+    window_name = "AR Vision - Calibracion y Deteccion"
 
     try:
+        recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            recv_sock.bind(("0.0.0.0", args.listen_port))
+        except OSError as exc:
+            print(
+                f"Error: el puerto UDP {args.listen_port} ya esta en uso ({exc}). "
+                "Cierra otra instancia o usa --listen-port.",
+                file=sys.stderr,
+            )
+            return 1
+        recv_sock.setblocking(False)
+
+        send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        calib_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        godot_addr = (args.godot_ip, args.godot_port)
+        calib_addr = (args.godot_ip, args.calib_port)
+
+        ui = UnifiedARState(
+            args.width,
+            args.height,
+            zone_width_m=zone_width_m,
+            zone_length_m=zone_length_m,
+            initial_acto=args.acto,
+            zone_filter=not args.no_zone_filter,
+            start_empty_calib=args.picker,
+            cameras=cameras,
+            camera_index=camera_index,
+        )
+        if saved_calib is not None:
+            ui.apply_saved_calibration(saved_calib)
+            if args.zone_width is not None or args.zone_length is not None:
+                ui.set_zone_size(zone_width_m, zone_length_m)
+
+        if not args.headless:
+            cv2.namedWindow(window_name)
+            cv2.setMouseCallback(window_name, ui.on_mouse)
+
+        tracked_poses: dict[int, tuple[float, float]] = {}
+        start_ns = time.monotonic_ns()
+        last_ts_ms = 0
+        read_failures = 0
+
+        print(f"Modelo: {model_path}")
+        print(f"Zona fisica: {ui.zone_width_m:.2f}m x {ui.zone_length_m:.2f}m")
+        print(
+            f"Escuchando ordenes UDP en 0.0.0.0:{args.listen_port} ('1'/'ACTO_1', '2'/'ACTO_2', 'CALIB')"
+        )
+        print(f"Poses ({args.udp_format.upper()}) -> {godot_addr[0]}:{godot_addr[1]}")
+        print(f"Calibracion 3D (boton ENVIAR CALIB o [S]) -> {calib_addr[0]}:{calib_addr[1]}")
+        if shm_paths[0][0] is not None:
+            print(f"SHM frame: {args.width}x{args.height} RGBA en {shm_paths[0][0]}")
+        if shm_paths[1][0] is not None:
+            print(f"SHM segmentado: {args.width}x{args.height} RGBA en {shm_paths[1][0]}")
+        if shm_paths[2][0] is not None:
+            print(f"SHM recorte Acto 2: {PERSON_CANVAS}x{PERSON_CANVAS} RGBA en {shm_paths[2][0]}")
+
         with create_landmarker(model_path, num_poses=args.num_poses) as landmarker:
             while cap.isOpened():
                 poll_udp_commands(recv_sock, ui)
@@ -451,14 +547,20 @@ def run(args: argparse.Namespace) -> int:
                 ret, frame = (
                     (True, reused_frame) if reused_frame is not None else cap.read()
                 )
-                if not ret:
-                    break
+                if not ret or frame is None:
+                    read_failures += 1
+                    if read_failures >= MAX_CONSECUTIVE_READ_FAILURES:
+                        print("Error: la fuente de video dejo de responder.", file=sys.stderr)
+                        break
+                    time.sleep(0.02)
+                    continue
+                read_failures = 0
 
                 clean_frame = prepare_clean_frame(
                     frame,
                     width=args.width,
                     height=args.height,
-                    flip=not args.no_flip,
+                    flip=not args.no_flip and not args.sim,
                 )
                 rgb = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGB)
                 mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -506,6 +608,16 @@ def run(args: argparse.Namespace) -> int:
                         ui.zone_width_m,
                         ui.zone_length_m,
                     )
+                    if not args.no_save_calib:
+                        save_calibration_file(
+                            args.calib_file,
+                            ui.points,
+                            ui.zone_width_m,
+                            ui.zone_length_m,
+                            ui.focal_px,
+                            ui.focal_manual,
+                            camera_index=None if (args.sim or args.video) else ui.camera_index,
+                        )
                     ui.mark_calibration_sent()
                 else:
                     ui.pending_send_calib = False
@@ -522,9 +634,12 @@ def run(args: argparse.Namespace) -> int:
         cap.release()
         if not args.headless:
             cv2.destroyAllWindows()
-        recv_sock.close()
-        send_sock.close()
-        calib_sock.close()
+        if recv_sock is not None:
+            recv_sock.close()
+        if send_sock is not None:
+            send_sock.close()
+        if calib_sock is not None:
+            calib_sock.close()
         for raw_path, tmp_path in shm_paths:
             if tmp_path is not None:
                 tmp_path.unlink(missing_ok=True)
@@ -534,10 +649,10 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "AR Fusionado: calibracion 3D de camara (FOV/Pos/Rot) + zona de suelo + "
+            "AR Vision: calibracion 3D de camara (FOV/Pos/Rot) + zona de suelo + "
             "PoseLandmarker + segmentacion RGBA en /dev/shm + UDP para Godot."
         )
     )
@@ -545,12 +660,33 @@ def parse_args() -> argparse.Namespace:
         "--camera",
         type=int,
         default=None,
-        help="Indice de camara OpenCV (si se omite, abre el picker de camara).",
+        help="Indice de camara OpenCV (si se omite, elige automaticamente la mejor activa).",
+    )
+    parser.add_argument(
+        "--list-cameras",
+        action="store_true",
+        help="Lista las camaras detectadas y sale.",
+    )
+    parser.add_argument(
+        "--ask-camera",
+        action="store_true",
+        help="Pregunta por consola que camara usar al iniciar.",
     )
     parser.add_argument(
         "--no-ask-camera",
         action="store_true",
-        help="No preguntar por consola la camara al iniciar (usa la detectada por defecto).",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--video",
+        type=Path,
+        default=None,
+        help="Ruta a un archivo de video en bucle en lugar de camara fisica.",
+    )
+    parser.add_argument(
+        "--sim",
+        action="store_true",
+        help="Ejecuta en modo simulacion sin camara fisica (clic en zona para simular personas).",
     )
     parser.add_argument(
         "--width",
@@ -588,14 +724,40 @@ def parse_args() -> argparse.Namespace:
         help=f"Largo fisico del rectangulo en metros (por defecto {DEFAULT_ZONE_LENGTH_M}).",
     )
     parser.add_argument(
+        "--ask-zone",
+        action="store_true",
+        help="Solicita medidas del rectangulo por consola al iniciar.",
+    )
+    parser.add_argument(
         "--no-ask-zone",
         action="store_true",
-        help="No solicitar medidas del rectangulo por consola al iniciar.",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--picker",
+        action="store_true",
+        help="Inicia en modo picker vacio para marcar las 4 esquinas desde cero.",
     )
     parser.add_argument(
         "--default-calib",
         action="store_true",
-        help="Iniciar con el trapecio por defecto en vez del picker interactivo.",
+        help="Ignora calibracion guardada e inicia con el trapecio por defecto.",
+    )
+    parser.add_argument(
+        "--calib-file",
+        type=Path,
+        default=DEFAULT_CALIB_FILE,
+        help=f"Archivo JSON de calibracion guardada (por defecto {DEFAULT_CALIB_FILE}).",
+    )
+    parser.add_argument(
+        "--no-saved-calib",
+        action="store_true",
+        help="No cargar calibracion previa guardada al iniciar.",
+    )
+    parser.add_argument(
+        "--no-save-calib",
+        action="store_true",
+        help="No guardar calibracion al enviarla con [S].",
     )
     parser.add_argument(
         "--auto-send-calib",
@@ -709,8 +871,8 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_MODEL_PATH,
         help=f"Ruta del modelo .task (por defecto {DEFAULT_MODEL_PATH}).",
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-if __name__ == "__main__":
-    raise SystemExit(run(parse_args()))
+def main(argv: list[str] | None = None) -> int:
+    return run(parse_args(argv))

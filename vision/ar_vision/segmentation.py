@@ -50,8 +50,9 @@ def build_cutout_rgba(
 
 
 def write_shm_frame(rgba: np.ndarray, shm_raw: Path, shm_tmp: Path) -> None:
+    contiguous = np.ascontiguousarray(rgba)
     with open(shm_tmp, "wb") as f:
-        f.write(rgba.tobytes())
+        f.write(memoryview(contiguous))
     os.replace(shm_tmp, shm_raw)
 
 

@@ -2,7 +2,9 @@
 
 import json
 import math
+import os
 import socket
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -172,7 +174,11 @@ def send_calibration_udp(
         "rot": [round(float(rot[0]), 4), round(float(rot[1]), 4), round(float(rot[2]), 4)],
         "zone_size": [round(float(zone_width_m), 4), round(float(zone_length_m), 4)],
     }
-    sock.sendto(json.dumps(payload_dict).encode("utf-8"), calib_addr)
+    try:
+        sock.sendto(json.dumps(payload_dict).encode("utf-8"), calib_addr)
+    except OSError as exc:
+        print(f"[CALIB] Error enviando UDP a {calib_addr[0]}:{calib_addr[1]}: {exc}")
+        return payload_dict
     print(
         f"[CALIB -> Godot {calib_addr[0]}:{calib_addr[1]}] "
         f"fov={payload_dict['fov']:.3f} | "
@@ -181,3 +187,100 @@ def send_calibration_udp(
         f"zone={payload_dict['zone_size']}"
     )
     return payload_dict
+
+
+def save_calibration_file(
+    path: Path,
+    points: list[list[float]],
+    zone_width_m: float,
+    zone_length_m: float,
+    focal_px: float | None,
+    focal_manual: bool,
+    camera_index: int | None = None,
+) -> bool:
+    """Persist calibration corners, zone size and optional focal/camera to JSON."""
+    if len(points) != 4:
+        return False
+    pts = np.asarray(points, dtype=np.float64)
+    if not is_valid_quad(pts):
+        return False
+
+    data: dict[str, object] = {
+        "points": [[round(float(x), 2), round(float(y), 2)] for x, y in points],
+        "zone_width_m": round(float(zone_width_m), 4),
+        "zone_length_m": round(float(zone_length_m), 4),
+        "focal_manual": bool(focal_manual),
+    }
+    if focal_px is not None and math.isfinite(focal_px) and focal_px > 0:
+        data["focal_px"] = round(float(focal_px), 4)
+    if camera_index is not None:
+        data["camera_index"] = int(camera_index)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".json.part")
+    tmp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
+    return True
+
+
+def load_calibration_file(path: Path) -> dict | None:
+    """Load and validate saved calibration JSON, returning None if absent or invalid."""
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+
+    points = raw.get("points")
+    if not isinstance(points, list) or len(points) != 4:
+        return None
+    parsed_pts: list[list[float]] = []
+    for pt in points:
+        if not isinstance(pt, list) or len(pt) != 2:
+            return None
+        try:
+            x, y = float(pt[0]), float(pt[1])
+        except (TypeError, ValueError):
+            return None
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        parsed_pts.append([x, y])
+
+    if not is_valid_quad(np.asarray(parsed_pts, dtype=np.float64)):
+        return None
+
+    try:
+        zone_w = float(raw.get("zone_width_m", 0.0))
+        zone_l = float(raw.get("zone_length_m", 0.0))
+    except (TypeError, ValueError):
+        return None
+    if not (0.2 <= zone_w <= 50.0 and 0.2 <= zone_l <= 50.0):
+        return None
+
+    focal_manual = bool(raw.get("focal_manual", False))
+    focal_px_raw = raw.get("focal_px")
+    focal_px: float | None = None
+    if focal_px_raw is not None:
+        try:
+            val = float(focal_px_raw)
+        except (TypeError, ValueError):
+            val = 0.0
+        if math.isfinite(val) and val > 0.0:
+            focal_px = val
+
+    cam_raw = raw.get("camera_index")
+    camera_index: int | None = None
+    if isinstance(cam_raw, int) and not isinstance(cam_raw, bool) and cam_raw >= 0:
+        camera_index = cam_raw
+
+    return {
+        "points": parsed_pts,
+        "zone_width_m": zone_w,
+        "zone_length_m": zone_l,
+        "focal_px": focal_px,
+        "focal_manual": focal_manual and focal_px is not None,
+        "camera_index": camera_index,
+    }

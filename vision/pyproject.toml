@@ -1,10 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
-name = "ar-unificado"
+name = "ar-vision"
 version = "0.1.0"
 description = "Unified AR vision backend: 3D PnP/FOV calibration, PoseLandmarker tracking, RGBA segmentation in /dev/shm, and UDP for Godot"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "mediapipe>=1.2.3",
     "opencv-python>=4.8.0",
     "numpy>=1.24.0",
 ]
+
+[project.scripts]
+main = "ar_vision.cli:main"
+ar-vision = "ar_vision.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ar_vision"]

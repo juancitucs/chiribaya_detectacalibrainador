@@ -1,5 +1,6 @@
 """OpenCV calibration UI, interaction and drawing."""
 
+import math
 import time
 from dataclasses import dataclass
 
@@ -19,14 +20,11 @@ from .config import (
     DEFAULT_SRC_NORM,
     DEFAULT_ZONE_LENGTH_M,
     DEFAULT_ZONE_WIDTH_M,
-    DST_PTS,
     DRAG_RADIUS,
+    DST_PTS,
     MAP_SIZE,
     POSE_COLORS,
     POSE_CONNECTIONS,
-    STATE_BOTH_HANDS_UP,
-    STATE_CROUCHING,
-    STATE_HAND_RAISED,
     STATE_IDLE,
 )
 
@@ -72,6 +70,7 @@ class UnifiedARState:
         self.show_interface = True
         self.points: list[list[float]] = []
         self.h_matrix: np.ndarray | None = None
+        self._inv_h_matrix: np.ndarray | None = None
         self.dragging_point = -1
         self.hover_pos: tuple[int, int] | None = None
 
@@ -91,13 +90,13 @@ class UnifiedARState:
         self.simulated_persons: dict[int, dict] = {}
         self.dragging_simulated_pid = -1
 
-        self.buttons = self._build_buttons()
+        self.buttons, self._toolbar_bottom = self._build_buttons()
         if not start_empty_calib:
             self.reset_default_points()
         else:
             self.set_status("Picker activo: clic en 4 esquinas del rectangulo en el suelo")
 
-    def _build_buttons(self) -> list[UIButton]:
+    def _build_buttons(self) -> tuple[list[UIButton], int]:
         specs = [
             ("toggle_ui", 74),
             ("toggle_acto", 170),
@@ -121,6 +120,7 @@ class UnifiedARState:
                 y += btn_h + 6
             buttons.append(UIButton(action, x, y, x + btn_w, y + btn_h))
             x += btn_w + gap
+        toolbar_bottom = y + btn_h
 
         panel_x0 = 10
         panel_y0 = self.height - 132 - 10
@@ -136,7 +136,7 @@ class UnifiedARState:
                 UIButton("length_up", panel_x0 + 458, row_y1, panel_x0 + 490, row_y2, True),
             ]
         )
-        return buttons
+        return buttons, toolbar_bottom
 
     def set_status(self, msg: str) -> None:
         self.status_message = msg
@@ -154,6 +154,7 @@ class UnifiedARState:
     def clear_points_for_recalibration(self) -> None:
         self.points.clear()
         self.h_matrix = None
+        self._inv_h_matrix = None
         self.focal_px = None
         self.focal_manual = False
         self.calib_data = None
@@ -161,20 +162,38 @@ class UnifiedARState:
         self.dragging_point = -1
         self.set_status("Haz clic en las 4 esquinas del rectangulo en el suelo")
 
+    def apply_saved_calibration(self, saved: dict) -> None:
+        self.zone_width_m = float(saved["zone_width_m"])
+        self.zone_length_m = float(saved["zone_length_m"])
+        self.pts_plane = build_zone_plane(self.zone_width_m, self.zone_length_m)
+        self.points = [[float(p[0]), float(p[1])] for p in saved["points"]]
+        self.focal_manual = bool(saved.get("focal_manual", False))
+        self.focal_px = saved.get("focal_px") if self.focal_manual else None
+        self.recalculate_calibration()
+        self.set_status("Calibracion previa cargada (arrastra esquinas o [S] para enviar)")
+
     def recalculate_calibration(self) -> None:
         if len(self.points) != 4:
             self.h_matrix = None
+            self._inv_h_matrix = None
             self.calib_data = None
             return
 
         pts_32 = np.array(self.points, dtype=np.float32)
         if not is_valid_quad(pts_32):
+            self.h_matrix = None
+            self._inv_h_matrix = None
+            self.calib_data = None
+            self.calib_dirty = True
             return
 
         try:
             self.h_matrix = cv2.getPerspectiveTransform(pts_32, DST_PTS)
+            ok_inv, inv_h = cv2.invert(self.h_matrix)
+            self._inv_h_matrix = inv_h if ok_inv else None
         except cv2.error:
             self.h_matrix = None
+            self._inv_h_matrix = None
 
         pts_64 = np.array(self.points, dtype=np.float64)
         if not self.focal_manual or self.focal_px is None:
@@ -308,15 +327,12 @@ class UnifiedARState:
         return (gx / MAP_SIZE) * 100.0, (gz / MAP_SIZE) * 100.0
 
     def pct_to_pixel(self, pct_x: float, pct_z: float) -> tuple[int, int] | None:
-        if self.h_matrix is None:
-            return None
-        ok, inv_h = cv2.invert(self.h_matrix)
-        if not ok:
+        if self._inv_h_matrix is None:
             return None
         map_x = (pct_x / 100.0) * MAP_SIZE
         map_y = (pct_z / 100.0) * MAP_SIZE
         pt = np.array([[[map_x, map_y]]], dtype=np.float32)
-        mapped = cv2.perspectiveTransform(pt, inv_h)
+        mapped = cv2.perspectiveTransform(pt, self._inv_h_matrix)
         return int(mapped[0][0][0]), int(mapped[0][0][1])
 
     def find_nearest_simulated(self, x: int, y: int) -> int | None:
@@ -523,6 +539,8 @@ def _draw_toolbar(frame: np.ndarray, ui: UnifiedARState) -> None:
     recently_sent = (now - ui.last_calib_sent_ts) < 2.0
 
     for btn in ui.buttons:
+        if btn.requires_ui and not ui.show_interface:
+            continue
         if btn.action == "toggle_ui":
             label = "UI: ON" if ui.show_interface else "UI: OFF"
             color = (0, 110, 220) if ui.show_interface else (0, 170, 90)
@@ -776,12 +794,14 @@ def draw_calibration_ui(
     _draw_toolbar(display_frame, ui)
 
     if ui.status_message and (time.monotonic() - ui.status_message_ts) < 2.5:
-        cv2.rectangle(display_frame, (10, 50), (540, 80), (20, 60, 20), -1)
-        cv2.rectangle(display_frame, (10, 50), (540, 80), (120, 255, 120), 1)
+        banner_y = ui._toolbar_bottom + (44 if ui.show_interface and len(ui.points) < 4 else 8)
+        banner_right = min(w - (MAP_SIZE + 30), 600)
+        cv2.rectangle(display_frame, (10, banner_y), (banner_right, banner_y + 30), (20, 60, 20), -1)
+        cv2.rectangle(display_frame, (10, banner_y), (banner_right, banner_y + 30), (120, 255, 120), 1)
         cv2.putText(
             display_frame,
             ui.status_message,
-            (18, 70),
+            (18, banner_y + 20),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.5,
             (255, 255, 255),

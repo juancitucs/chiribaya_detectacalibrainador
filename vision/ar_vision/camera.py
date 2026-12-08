@@ -3,6 +3,7 @@
 import os
 import struct
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -110,6 +111,31 @@ def _open_raw_capture(camera_index: int) -> cv2.VideoCapture:
     return cv2.VideoCapture(camera_index)
 
 
+def _probe_camera_index(
+    idx: int,
+    target_width: int,
+    target_height: int,
+    target_fps: int,
+    use_mjpg: bool,
+) -> tuple[int, int, float, bool] | None:
+    cap = _open_raw_capture(idx)
+    if not cap.isOpened():
+        cap.release()
+        return None
+    mjpg_used = use_mjpg
+    w, h, fps = _configure_capture(cap, target_width, target_height, target_fps, mjpg_used)
+    if (w <= 0 or h <= 0) and mjpg_used:
+        cap.release()
+        cap = _open_raw_capture(idx)
+        mjpg_used = False
+        if cap.isOpened():
+            w, h, fps = _configure_capture(cap, target_width, target_height, target_fps, False)
+    cap.release()
+    if w > 0 and h > 0:
+        return w, h, fps, mjpg_used
+    return None
+
+
 def discover_cameras(
     target_width: int,
     target_height: int,
@@ -142,24 +168,11 @@ def discover_cameras(
                         )
                     continue
 
-                cap = _open_raw_capture(idx)
-                if not cap.isOpened():
-                    cap.release()
-                    continue
-                mjpg_used = use_mjpg
-                w, h, fps = _configure_capture(
-                    cap, target_width, target_height, target_fps, mjpg_used
+                probed = _probe_camera_index(
+                    idx, target_width, target_height, target_fps, use_mjpg
                 )
-                if (w <= 0 or h <= 0) and mjpg_used:
-                    cap.release()
-                    cap = _open_raw_capture(idx)
-                    mjpg_used = False
-                    if cap.isOpened():
-                        w, h, fps = _configure_capture(
-                            cap, target_width, target_height, target_fps, False
-                        )
-                cap.release()
-                if w > 0 and h > 0:
+                if probed is not None:
+                    w, h, fps, mjpg_used = probed
                     cameras.append(
                         CameraInfo(
                             index=idx,
@@ -174,16 +187,11 @@ def discover_cameras(
                     )
         else:
             for idx in range(max_probe):
-                cap = _open_raw_capture(idx)
-                if not cap.isOpened():
-                    cap.release()
-                    continue
-                mjpg_used = use_mjpg
-                w, h, fps = _configure_capture(
-                    cap, target_width, target_height, target_fps, mjpg_used
+                probed = _probe_camera_index(
+                    idx, target_width, target_height, target_fps, use_mjpg
                 )
-                cap.release()
-                if w > 0 and h > 0:
+                if probed is not None:
+                    w, h, fps, mjpg_used = probed
                     cameras.append(
                         CameraInfo(
                             index=idx,
@@ -310,3 +318,64 @@ def prepare_clean_frame(
     if flip:
         frame = cv2.flip(frame, 1)
     return np.ascontiguousarray(frame)
+
+
+class SimCameraCapture:
+    """Synthetic frame generator for camera-less development (--sim)."""
+
+    def __init__(self, width: int, height: int, fps: int = 30) -> None:
+        self._opened = True
+        self._interval = 1.0 / max(1, fps)
+        self._last_ts = 0.0
+        bg = np.full((height, width, 3), (32, 34, 38), dtype=np.uint8)
+        step = 80
+        bg[::step, :, :] = (46, 48, 54)
+        bg[:, ::step, :] = (46, 48, 54)
+        self._frame = bg
+
+    def isOpened(self) -> bool:
+        return self._opened
+
+    def read(self) -> tuple[bool, np.ndarray | None]:
+        if not self._opened:
+            return False, None
+        now = time.monotonic()
+        elapsed = now - self._last_ts
+        if self._last_ts > 0.0 and elapsed < self._interval:
+            time.sleep(self._interval - elapsed)
+        self._last_ts = time.monotonic()
+        return True, self._frame.copy()
+
+    def release(self) -> None:
+        self._opened = False
+
+
+class VideoFileCapture:
+    """Looping video file capture for testing without a live webcam (--video)."""
+
+    def __init__(self, path: Path, fallback_fps: int = 30) -> None:
+        self._cap = cv2.VideoCapture(str(path))
+        fps = float(self._cap.get(cv2.CAP_PROP_FPS)) if self._cap.isOpened() else 0.0
+        self._interval = 1.0 / (fps if fps > 1.0 else float(max(1, fallback_fps)))
+        self._last_ts = 0.0
+
+    def isOpened(self) -> bool:
+        return self._cap.isOpened()
+
+    def read(self) -> tuple[bool, np.ndarray | None]:
+        if not self._cap.isOpened():
+            return False, None
+        now = time.monotonic()
+        elapsed = now - self._last_ts
+        if self._last_ts > 0.0 and elapsed < self._interval:
+            time.sleep(self._interval - elapsed)
+
+        ret, frame = self._cap.read()
+        if not ret:
+            self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ret, frame = self._cap.read()
+        self._last_ts = time.monotonic()
+        return ret, frame
+
+    def release(self) -> None:
+        self._cap.release()

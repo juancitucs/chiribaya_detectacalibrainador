@@ -1,7 +1,7 @@
 extends RefCounted
 class_name PythonBridge
 
-## Envia ordenes de acto y calibracion al proceso de Python (ar_fusionado.py) por UDP 9998.
+## Envia ordenes de acto y calibracion al proceso de Python (vision/main.py) por UDP 9998.
 ## Python acepta "1"/"ACTO_1", "2"/"ACTO_2" y "CALIB"/"SEND_CALIB".
 
 const PORT: int = 9998

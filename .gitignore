@@ -13,6 +13,8 @@ ENV/
 *.egg-info/
 dist/
 build/
+.ar_calibration.json
+*.part
 
 # Godot 4+ (caché y exportaciones)
 .godot/

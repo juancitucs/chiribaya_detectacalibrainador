@@ -131,7 +131,7 @@ theme_override_constants/separation = 6
 [node name="ListenButton" type="Button" parent="CalibrationUILayer/PanelContainer/VBoxContainer" unique_id=64293143]
 layout_mode = 2
 toggle_mode = true
-text = "Escuchar ar_fusionado.py (UDP 9997)"
+text = "Escuchar vision/main.py (UDP 9997)"
 
 [node name="StatusLabel" type="Label" parent="CalibrationUILayer/PanelContainer/VBoxContainer" unique_id=1237008677]
 layout_mode = 2

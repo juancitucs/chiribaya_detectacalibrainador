@@ -6,26 +6,37 @@ Proyecto de RA con dos componentes que se comunican por UDP y memoria compartida
 ```text
 .
 ├── vision/
-│   ├── ar_fusionado.py   # punto de entrada unificado (calibración 3D, tracking, segmentación, UDP)
-│   ├── ar_vision/        # módulos del pipeline (config, calibration, camera, pose, segmentation, network, ui)
+│   ├── main.py           # punto de entrada (calibración 3D, tracking, segmentación, UDP)
+│   ├── ar_vision/        # módulos del pipeline (cli, config, calibration, camera, pose, segmentation, network, ui)
+│   ├── tests/            # pruebas unitarias (unittest)
 │   └── models/           # pose_landmarker_lite.task (MediaPipe)
 └── godot/                # escenas, actores, narración y modelos 3D (Godot 4.7+)
 ```
 
 ## Arranque rápido
 
-**1. Backend de visión**
+**1. Backend de visión** (requiere `uv`):
 
 ```bash
 cd vision
-uv sync
-uv run ar_fusionado.py
+uv run main
 ```
 
-Opciones útiles para inicio directo sin preguntas por consola:
+O con el archivo o desde la raíz del repo:
 
 ```bash
-uv run ar_fusionado.py --no-ask-camera --no-ask-zone --default-calib
+cd vision && uv run main.py
+uv run --project vision main
+```
+
+Arranca directo con la mejor cámara disponible y la última calibración guardada (o el trapecio por defecto).
+Opciones útiles:
+
+```bash
+uv run main.py --sim            # probar sin cámara física (clic en la zona para simular personas)
+uv run main.py --video demo.mp4 # probar con un video en bucle
+uv run main.py --picker         # empezar marcando las 4 esquinas desde cero
+uv run main.py --list-cameras   # ver cámaras detectadas
 ```
 
 Ver [vision/README.md](vision/README.md) para la interfaz de calibración 3D/2D, los actos, el selector de cámara y el protocolo UDP.
