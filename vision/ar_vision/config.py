@@ -17,6 +17,7 @@ DEFAULT_SHM_RAW = Path("/dev/shm/ar_frame.raw")
 DEFAULT_SEG_SHM_RAW = Path("/dev/shm/ar_seg.raw")
 DEFAULT_PERSON_SHM_RAW = Path("/dev/shm/ar_person.raw")
 DEFAULT_FRAME_SIZE_PATH = Path("/dev/shm/ar_frame.size")
+DEFAULT_FRAME_SEQUENCE_PATH = Path("/dev/shm/ar_frame.seq")
 
 PERSON_CANVAS = 512
 PERSON_MARGIN = 0.96

@@ -33,7 +33,9 @@ from ar_vision.segmentation import (
     build_cutout_rgba,
     build_person_canvas,
     build_person_canvas_from_frame,
+    finish_shm_sequence,
     write_shm_frame,
+    write_shm_sequence,
 )
 from ar_vision.ui import UnifiedARState
 
@@ -159,6 +161,17 @@ class TestSegmentation(unittest.TestCase):
         self.assertEqual(int(cutout[50, 55, 3]), 255)
         self.assertEqual(int(cutout[5, 5, 3]), 0)
 
+        color_test = np.full((30, 30, 4), (120, 120, 120, 255), dtype=np.uint8)
+        color_test[10:20, 10:20, :3] = (220, 40, 60)
+        small_mask = np.zeros((30, 30), dtype=np.float32)
+        small_mask[10:20, 10:20] = 1.0
+        color_cutout = build_cutout_rgba(
+            color_test, [_FakeMask(small_mask)], [0], 0.5, feather_px=0
+        )
+        self.assertEqual(int(color_cutout[9, 15, 3]), 0)
+        self.assertGreater(int(color_cutout[9, 15, 0]), 130)
+        self.assertLess(int(color_cutout[9, 15, 1]), 120)
+
         canvas, meta = build_person_canvas(cutout, canvas_size=512)
         self.assertEqual(canvas.shape, (512, 512, 4))
         self.assertTrue(meta["visible"])
@@ -196,6 +209,12 @@ class TestSegmentation(unittest.TestCase):
             self.assertTrue(raw.is_file())
             self.assertFalse(tmp_f.exists())
             self.assertEqual(raw.stat().st_size, 512 * 512 * 4)
+
+            sequence = Path(tmp) / "frame.seq"
+            next_sequence = write_shm_sequence(sequence)
+            self.assertEqual(sequence.read_text(encoding="ascii").strip(), "1")
+            finish_shm_sequence(sequence, next_sequence)
+            self.assertEqual(sequence.read_text(encoding="ascii").strip(), "2")
 
 
 class TestNetwork(unittest.TestCase):

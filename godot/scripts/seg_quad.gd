@@ -17,6 +17,8 @@ class_name SegQuad
 @export var frame_width: int = 1280
 @export var frame_height: int = 720
 @export var size_meta_path: String = "/dev/shm/ar_frame.size"
+@export var sequence_path: String = "/dev/shm/ar_frame.seq"
+@export var camera_frame_path: String = "/dev/shm/ar_frame.raw"
 
 @export_group("Profundidad")
 @export var depth_default: float = 2.2
@@ -29,7 +31,7 @@ class_name SegQuad
 @export var toggle_key: Key = KEY_P
 
 var _camera: Camera3D
-var _shm: ShmTexture
+var _legacy_shm: ShmTexture
 var _current_depth: float = 0.0
 var _target_depth: float = 0.0
 var _has_target: bool = false
@@ -50,8 +52,9 @@ func _ready() -> void:
 	alpha_scissor_threshold = alpha_threshold
 	texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 
-	_shm = ShmTexture.new(shm_path, frame_width, frame_height, size_meta_path)
-	texture = _shm.texture
+	SharedFramePair.initialize(frame_width, frame_height)
+	texture = SharedFramePair.segmentation_texture
+	_legacy_shm = ShmTexture.new(shm_path, frame_width, frame_height, size_meta_path)
 
 	_current_depth = depth_default
 	_target_depth = depth_default
@@ -59,11 +62,23 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _shm != null:
-		_shm.update()
-		if frame_height != _shm.height:
-			frame_width = _shm.width
-			frame_height = _shm.height
+	if FileAccess.file_exists(sequence_path):
+		SharedFramePair.update(
+			camera_frame_path,
+			shm_path,
+			sequence_path,
+			size_meta_path,
+			frame_width,
+			frame_height
+		)
+		frame_width = SharedFramePair.frame_width
+		frame_height = SharedFramePair.frame_height
+		texture = SharedFramePair.segmentation_texture
+	else:
+		_legacy_shm.update()
+		frame_width = _legacy_shm.width
+		frame_height = _legacy_shm.height
+		texture = _legacy_shm.texture
 
 	if _has_target:
 		var weight := 1.0 - exp(-depth_smoothing * delta)

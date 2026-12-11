@@ -27,11 +27,12 @@ vision/
 
 1. **Acto 1 (por defecto)**:
    - Escribe la **cámara completa limpia** (sin UI ni guías de calibración) en
-     `/dev/shm/ar_frame.raw` (native resolution negotiated with the camera) and
-     `/dev/shm/ar_frame.size` (width and height consumed by Godot).
+     `/dev/shm/ar_frame.raw` (native resolution negotiated with the camera),
+     `/dev/shm/ar_frame.size` (dimensions), and `/dev/shm/ar_frame.seq` (frame-pair sequence).
    - Escribe la **silueta segmentada** (fondo transparente) en `/dev/shm/ar_seg.raw`
      para que Godot superponga a la persona como `Sprite3D` (`SegQuad`) y el perro
-     pueda pasar por delante o por detrás.
+     pueda pasar por delante o por detrás. Godot solo publica ambos buffers cuando la
+     secuencia confirma que pertenecen al mismo frame.
    - Detecta personas, mapea el punto medio de los tobillos al cuadrado `0–100%`
      mediante homografía y envía los datos por UDP (`9999`) a Godot.
 2. **Acto 2**:

@@ -29,6 +29,7 @@ from .config import (
     DEFAULT_CAMERA_INDEX,
     DEFAULT_FPS,
     DEFAULT_FRAME_SIZE_PATH,
+    DEFAULT_FRAME_SEQUENCE_PATH,
     DEFAULT_GODOT_IP,
     DEFAULT_GODOT_PORT,
     DEFAULT_HEIGHT,
@@ -63,7 +64,9 @@ from .segmentation import (
     build_cutout_rgba,
     build_person_canvas,
     build_person_canvas_from_frame,
+    finish_shm_sequence,
     write_shm_frame,
+    write_shm_sequence,
 )
 from .ui import (
     UnifiedARState,
@@ -331,19 +334,33 @@ def _write_shm_outputs(
             seg_shm_raw is not None and seg_shm_tmp is not None
         ):
             rgba_full = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGBA)
-        if rgba_full is not None and shm_raw is not None and shm_tmp is not None:
-            write_shm_frame(rgba_full, shm_raw, shm_tmp)
-
-        if rgba_full is not None and seg_shm_raw is not None and seg_shm_tmp is not None:
-            rgba_cutout = build_cutout_rgba(
-                rgba_full=rgba_full,
-                segmentation_masks=segmentation_masks,
-                allowed_indices=in_zone_indices,
-                threshold=args.threshold,
-                feather_px=args.feather,
-                inplace=True,
+        if rgba_full is not None:
+            paired_output = (
+                shm_raw is not None
+                and shm_tmp is not None
+                and seg_shm_raw is not None
+                and seg_shm_tmp is not None
             )
-            write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
+            next_sequence = (
+                write_shm_sequence(args.frame_sequence_path)
+                if paired_output
+                else None
+            )
+            if shm_raw is not None and shm_tmp is not None:
+                write_shm_frame(rgba_full, shm_raw, shm_tmp)
+
+            if seg_shm_raw is not None and seg_shm_tmp is not None:
+                rgba_cutout = build_cutout_rgba(
+                    rgba_full=rgba_full,
+                    segmentation_masks=segmentation_masks,
+                    allowed_indices=in_zone_indices,
+                    threshold=args.threshold,
+                    feather_px=args.feather,
+                    inplace=True,
+                )
+                write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
+            if next_sequence is not None:
+                finish_shm_sequence(args.frame_sequence_path, next_sequence)
     else:
         if args.keep_act2_full_cutouts:
             rgba_full = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGBA)
@@ -552,6 +569,7 @@ def run(args: argparse.Namespace) -> int:
     size_meta_tmp = args.size_meta_path.with_suffix(args.size_meta_path.suffix + ".tmp")
     size_meta_tmp.write_text(f"{args.width} {args.height}\n", encoding="ascii")
     size_meta_tmp.replace(args.size_meta_path)
+    args.frame_sequence_path.unlink(missing_ok=True)
 
     recv_sock: socket.socket | None = None
     send_sock: socket.socket | None = None
@@ -757,6 +775,9 @@ def run(args: argparse.Namespace) -> int:
                 tmp_path.unlink(missing_ok=True)
             if raw_path is not None:
                 raw_path.unlink(missing_ok=True)
+        args.frame_sequence_path.unlink(missing_ok=True)
+        sequence_tmp_path = args.frame_sequence_path.with_suffix(args.frame_sequence_path.suffix + ".tmp")
+        sequence_tmp_path.unlink(missing_ok=True)
 
     return 0
 
@@ -830,6 +851,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=DEFAULT_FRAME_SIZE_PATH,
         help="Archivo con el ancho y alto reales para Godot.",
+    )
+    parser.add_argument(
+        "--frame-sequence-path",
+        type=Path,
+        default=DEFAULT_FRAME_SEQUENCE_PATH,
+        help="Secuencia atómica para sincronizar la cámara y la máscara en Godot.",
     )
     parser.add_argument(
         "--fps",

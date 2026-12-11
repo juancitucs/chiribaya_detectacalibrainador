@@ -39,6 +39,46 @@ def _mask_to_alpha(combined: np.ndarray, threshold: float, feather_px: int) -> n
     return np.clip(alpha_float * 255.0, 0, 255).astype(np.uint8)
 
 
+def _bleed_edge_colors(
+    rgba: np.ndarray,
+    alpha: np.ndarray,
+    radius: int = 2,
+    bounds: tuple[int, int, int, int] | None = None,
+) -> None:
+    if radius <= 0:
+        return
+    height, width = alpha.shape
+    if bounds is None:
+        ys, xs = np.nonzero(alpha > 0)
+        if ys.size == 0:
+            return
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+    else:
+        x0, y0, x1, y1 = bounds
+    x0, x1 = max(0, x0 - radius), min(width, x1 + radius)
+    y0, y1 = max(0, y0 - radius), min(height, y1 + radius)
+    alpha_roi = alpha[y0:y1, x0:x1]
+    seeds = alpha_roi >= 250
+    if not np.any(seeds):
+        return
+
+    distance, labels = cv2.distanceTransformWithLabels(
+        np.where(seeds, 0, 255).astype(np.uint8),
+        cv2.DIST_L2,
+        5,
+        labelType=cv2.DIST_LABEL_PIXEL,
+    )
+    edge_ring = (alpha_roi == 0) & (distance <= radius)
+    if not np.any(edge_ring):
+        return
+    label_ids = labels[seeds]
+    color_lookup = np.zeros((int(labels.max()) + 1, 3), dtype=np.uint8)
+    color_lookup[label_ids] = rgba[y0:y1, x0:x1, :3][seeds]
+    rgb_roi = rgba[y0:y1, x0:x1, :3]
+    rgb_roi[edge_ring] = color_lookup[labels[edge_ring]]
+
+
 def build_cutout_rgba(
     rgba_full: np.ndarray,
     segmentation_masks: list | None,
@@ -54,11 +94,26 @@ def build_cutout_rgba(
             rgba_full.fill(0)
             return rgba_full
         return np.zeros((height, width, 4), dtype=np.uint8)
-    if combined.shape[:2] != (height, width):
-        combined = cv2.resize(combined, (width, height), interpolation=cv2.INTER_CUBIC)
-    alpha = _mask_to_alpha(combined, threshold, feather_px)
+    mask_height, mask_width = combined.shape[:2]
+    if (mask_width, mask_height) != (width, height):
+        mask_scale = min(mask_width / width, mask_height / height)
+        mask_feather = max(1, round(feather_px * mask_scale)) if feather_px > 0 else 0
+        alpha_mask = _mask_to_alpha(combined, threshold, mask_feather)
+        alpha = cv2.resize(alpha_mask, (width, height), interpolation=cv2.INTER_LINEAR)
+        ys, xs = np.nonzero(alpha_mask)
+        bounds = None
+        if ys.size:
+            bounds = (
+                int(np.floor(xs.min() * width / mask_width)),
+                int(np.floor(ys.min() * height / mask_height)),
+                int(np.ceil((xs.max() + 1) * width / mask_width)),
+                int(np.ceil((ys.max() + 1) * height / mask_height)),
+            )
+    else:
+        alpha = _mask_to_alpha(combined, threshold, feather_px)
+        bounds = None
     cutout = rgba_full if inplace else rgba_full.copy()
-    cutout[alpha == 0, :3] = 0
+    _bleed_edge_colors(cutout, alpha, bounds=bounds)
     cutout[:, :, 3] = alpha
     return cutout
 
@@ -68,6 +123,26 @@ def write_shm_frame(rgba: np.ndarray, shm_raw: Path, shm_tmp: Path) -> None:
     with open(shm_tmp, "wb") as f:
         f.write(memoryview(contiguous))
     os.replace(shm_tmp, shm_raw)
+
+
+def write_shm_sequence(sequence_path: Path) -> int:
+    try:
+        previous = int(sequence_path.read_text(encoding="ascii").strip())
+    except (FileNotFoundError, ValueError):
+        previous = 0
+    if previous % 2:
+        previous += 1
+    odd_sequence = previous + 1
+    tmp_path = sequence_path.with_suffix(sequence_path.suffix + ".tmp")
+    tmp_path.write_text(f"{odd_sequence}\n", encoding="ascii")
+    os.replace(tmp_path, sequence_path)
+    return odd_sequence + 1
+
+
+def finish_shm_sequence(sequence_path: Path, sequence: int) -> None:
+    tmp_path = sequence_path.with_suffix(sequence_path.suffix + ".tmp")
+    tmp_path.write_text(f"{sequence}\n", encoding="ascii")
+    os.replace(tmp_path, sequence_path)
 
 
 def build_person_canvas(
