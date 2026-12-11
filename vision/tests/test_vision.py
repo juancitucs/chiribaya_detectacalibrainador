@@ -297,6 +297,8 @@ class TestUIAndCLI(unittest.TestCase):
         self.assertFalse(auto_args.ask_camera)
         fixed_args = parse_args(["--width", "1920", "--height", "1080"])
         self.assertEqual((fixed_args.width, fixed_args.height), (1920, 1080))
+        self.assertEqual(fixed_args.threshold, 0.58)
+        self.assertEqual(fixed_args.feather, 1)
 
         sim = SimCameraCapture(320, 240, fps=60)
         self.assertTrue(sim.isOpened())

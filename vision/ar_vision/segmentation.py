@@ -27,8 +27,8 @@ def _combine_masks(
 
 def _mask_to_alpha(combined: np.ndarray, threshold: float, feather_px: int) -> np.ndarray:
     if feather_px > 0:
-        low = max(0.0, threshold - 0.08)
-        high = min(1.0, threshold + 0.08)
+        low = max(0.0, threshold - 0.05)
+        high = min(1.0, threshold + 0.05)
         span = max(high - low, 1e-4)
         t = np.clip((combined - low) / span, 0.0, 1.0)
         soft_mask = t * t * (3.0 - 2.0 * t)

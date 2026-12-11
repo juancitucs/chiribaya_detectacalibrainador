@@ -949,14 +949,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "-t",
         "--threshold",
         type=float,
-        default=0.5,
-        help="Umbral de confianza de la mascara (por defecto 0.5).",
+        default=0.58,
+        help="Umbral de confianza de la mascara (por defecto 0.58).",
     )
     parser.add_argument(
         "--feather",
         type=int,
-        default=3,
-        help="Suavizado de bordes en pixeles (0 desactiva, por defecto 3).",
+        default=1,
+        help="Suavizado de bordes en pixeles (0 desactiva, por defecto 1).",
     )
     parser.add_argument(
         "--shm-path",
