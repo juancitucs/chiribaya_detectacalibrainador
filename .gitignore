@@ -38,6 +38,8 @@ builds/
 *.obj
 *.dae
 *.png
+# Excepcion: figura de documentacion generada con Blender (ver tools/).
+!docs/realidad-aumentada/escena-3d.png
 *.jpg
 *.jpeg
 *.webp
