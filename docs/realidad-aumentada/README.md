@@ -1,6 +1,6 @@
 # Realidad aumentada: cómo funciona
 
-Guía técnica breve del recorrido cámara → Python → `/dev/shm` → Godot. Las páginas describen la implementación actual.
+Guía técnica visual del recorrido cámara → Python → `/dev/shm` → Godot. Para entenderlo de principio a fin, empieza por el [diagrama unificado](00-sistema-completo.md); luego están las páginas de detalle.
 
 ## Mapa del sistema
 
@@ -22,20 +22,10 @@ flowchart LR
     V --> O
 ```
 
-## De la primera versión a la solución actual
-
-| Antes: síntomas | Ahora: mecanismo |
-|---|---|
-| Inferencia sobre cada píxel de 1080p cargaba el proceso. | Captura y salida conservan resolución; MediaPipe recibe por defecto media resolución (`--inference-scale 0.5`). |
-| Fondo y recorte podían pertenecer a instantes distintos. | Python publica ambos bajo una secuencia impar/par; Godot acepta solo una pareja completa y estable. |
-| Bordes suaves y color del mundo 3D alteraban el recorte. | Confianza de máscara `0.58`, feather `1 px`, sangrado de color en píxeles transparentes; el quad no recibe iluminación. |
-| Un recorte rectangular tapaba al perro. | El alfa del `Sprite3D` deja profundidad solo en la silueta de la persona. |
-
-> La segmentación es una estimación de MediaPipe, no un matte perfecto. La guía de [buffers](02-buffers-y-mascara.md) muestra qué significa el alfa.
-
 ## Páginas
 
-1. [Flujo de cada frame](01-flujo.md)
-2. [Archivos compartidos y máscara](02-buffers-y-mascara.md)
-3. [Composición y render 3D en Godot](03-renderizado-godot.md)
-4. [Problemas y solución aplicada](04-problemas-y-solucion.md)
+1. [Sistema completo: antes → ahora](00-sistema-completo.md)
+2. [Flujo de cada frame](01-flujo.md)
+3. [Archivos compartidos y máscara](02-buffers-y-mascara.md)
+4. [Composición y render 3D en Godot](03-renderizado-godot.md)
+5. [Problemas, límites y siguiente optimización](04-problemas-y-solucion.md)
