@@ -36,13 +36,20 @@ vision/
 2. **Acto 2**:
    - Segmenta solo a las personas cuyos pies estén dentro del rectángulo calibrado
      (`in_zone == True`), salvo que se desactive el filtro de zona.
-   - Escribe el recorte en `/dev/shm/ar_frame.raw` y `/dev/shm/ar_seg.raw`
-     (`--no-seg-shm` lo desactiva).
+   - Genera el recorte directamente desde el área de la persona, sin construir
+     primero una imagen RGBA del tamaño completo de la cámara.
    - Compone un canvas fijo `512x512` con la persona recortada, escalada sin
      deformar y con los pies abajo, en `/dev/shm/ar_person.raw`
      (`--no-person-shm` lo desactiva). Godot lo usa para el `Sprite3D` (`PersonSprite`)
      que camina por la aldea.
-   - Si nadie está en la zona, escribe un frame transparente.
+   - Si nadie está en la zona, escribe un canvas transparente. Para conservar
+     también los cutouts de tamaño completo de versiones anteriores, usa
+     `--keep-act2-full-cutouts`.
+
+Para medir el tiempo de captura, preparación, inferencia, composición, escritura
+y UI, añade `--profile`; imprime FPS y percentiles p50/p95 cada 5 segundos.
+`--inference-scale` reduce solo la imagen de entrada a MediaPipe, no la resolución
+de captura ni del frame publicado a Godot.
 
 ## Calibración 3D/2D e interfaz (ventana OpenCV)
 

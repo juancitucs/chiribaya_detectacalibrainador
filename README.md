@@ -38,6 +38,7 @@ uv run main.py --video demo.mp4 # probar con un video en bucle
 uv run main.py --picker         # empezar marcando las 4 esquinas desde cero
 uv run main.py --list-cameras   # ver cámaras detectadas
 uv run main.py --width 1920 --height 1080 --fps 30 --inference-scale 0.5
+uv run main.py --profile        # medir los tiempos de cada etapa del pipeline
 ```
 
 `--inference-scale` reduce solo el frame enviado a MediaPipe; la cámara y la

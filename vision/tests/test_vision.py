@@ -29,7 +29,12 @@ from ar_vision.config import (
 )
 from ar_vision.network import poll_udp_commands, send_udp_payload
 from ar_vision.pose import get_body_state, get_foot_pos, track_pose
-from ar_vision.segmentation import build_cutout_rgba, build_person_canvas, write_shm_frame
+from ar_vision.segmentation import (
+    build_cutout_rgba,
+    build_person_canvas,
+    build_person_canvas_from_frame,
+    write_shm_frame,
+)
 from ar_vision.ui import UnifiedARState
 
 
@@ -160,6 +165,30 @@ class TestSegmentation(unittest.TestCase):
         self.assertGreater(meta["fill"], 0.9)
         self.assertAlmostEqual(meta["aspect"], 30.0 / 60.0, places=2)
 
+        direct_canvas, direct_meta = build_person_canvas_from_frame(
+            frame_bgr=np.full((100, 120, 3), (30, 20, 10), dtype=np.uint8),
+            segmentation_masks=[_FakeMask(mask)],
+            allowed_indices=[0],
+            threshold=0.5,
+            feather_px=0,
+            canvas_size=512,
+        )
+        self.assertEqual(direct_canvas.shape, (512, 512, 4))
+        self.assertEqual(direct_meta, meta)
+        self.assertTrue(np.array_equal(direct_canvas, canvas))
+
+        rgba_inplace = rgba_full.copy()
+        result_inplace = build_cutout_rgba(
+            rgba_inplace,
+            [_FakeMask(mask)],
+            [0],
+            0.5,
+            feather_px=0,
+            inplace=True,
+        )
+        self.assertIs(result_inplace, rgba_inplace)
+        self.assertTrue(np.array_equal(result_inplace, cutout))
+
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "frame.raw"
             tmp_f = Path(tmp) / "frame.tmp"
@@ -233,6 +262,7 @@ class TestUIAndCLI(unittest.TestCase):
         self.assertTrue(args.sim)
         self.assertTrue(args.headless)
         self.assertEqual(args.acto, 2)
+        self.assertFalse(args.keep_act2_full_cutouts)
 
         sim = SimCameraCapture(320, 240, fps=60)
         self.assertTrue(sim.isOpened())

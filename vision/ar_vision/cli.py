@@ -59,6 +59,7 @@ from .pose import (
 from .segmentation import (
     build_cutout_rgba,
     build_person_canvas,
+    build_person_canvas_from_frame,
     write_shm_frame,
 )
 from .ui import (
@@ -70,6 +71,51 @@ from .ui import (
 )
 
 MAX_CONSECUTIVE_READ_FAILURES = 30
+
+
+class PipelineProfiler:
+    def __init__(self, enabled: bool, report_interval: float = 5.0) -> None:
+        self.enabled = enabled
+        self.report_interval = report_interval
+        self._started: dict[str, int] = {}
+        self._samples: dict[str, list[float]] = {}
+        self._frames = 0
+        self._window_started = time.perf_counter()
+
+    def start(self, stage: str) -> None:
+        if self.enabled:
+            self._started[stage] = time.perf_counter_ns()
+
+    def stop(self, stage: str) -> None:
+        if not self.enabled:
+            return
+        start_ns = self._started.pop(stage, None)
+        if start_ns is not None:
+            self._samples.setdefault(stage, []).append(
+                (time.perf_counter_ns() - start_ns) / 1_000_000.0
+            )
+
+    def frame_done(self) -> None:
+        if not self.enabled:
+            return
+        self._frames += 1
+        now = time.perf_counter()
+        elapsed = now - self._window_started
+        if elapsed < self.report_interval:
+            return
+
+        fps = self._frames / elapsed
+        timings = []
+        for stage, samples in self._samples.items():
+            values = np.asarray(samples, dtype=np.float32)
+            timings.append(
+                f"{stage} p50/p95={np.percentile(values, 50):.1f}/"
+                f"{np.percentile(values, 95):.1f}ms"
+            )
+        print(f"Perfil {fps:.1f} FPS | " + " | ".join(timings), flush=True)
+        self._samples.clear()
+        self._frames = 0
+        self._window_started = now
 
 
 def _select_initial_camera(
@@ -271,39 +317,52 @@ def _write_shm_outputs(
     (shm_raw, shm_tmp), (seg_shm_raw, seg_shm_tmp), (person_shm_raw, person_shm_tmp) = (
         shm_paths
     )
-    if (
-        (shm_raw is None or shm_tmp is None)
-        and (seg_shm_raw is None or seg_shm_tmp is None)
-        and (person_shm_raw is None or person_shm_tmp is None)
-    ):
+    if all(raw is None or tmp is None for (raw, tmp) in shm_paths):
         return None
 
-    rgba_full = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGBA)
-    need_cutout = (
-        (ui.acto == 2) or (seg_shm_raw is not None) or (person_shm_raw is not None)
-    )
-    rgba_cutout = (
-        build_cutout_rgba(
-            rgba_full=rgba_full,
-            segmentation_masks=segmentation_masks,
-            allowed_indices=in_zone_indices,
-            threshold=args.threshold,
-            feather_px=args.feather,
-        )
-        if need_cutout
-        else None
-    )
-
-    if shm_raw is not None and shm_tmp is not None:
-        out_frame = rgba_full if ui.acto == 1 else rgba_cutout
-        if out_frame is not None:
-            write_shm_frame(out_frame, shm_raw, shm_tmp)
-    if seg_shm_raw is not None and seg_shm_tmp is not None and rgba_cutout is not None:
-        write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
-
     person_meta: dict | None = None
-    if ui.acto == 2 and rgba_cutout is not None:
-        canvas, person_meta = build_person_canvas(rgba_cutout)
+    if ui.acto == 1:
+        rgba_full = None
+        if (shm_raw is not None and shm_tmp is not None) or (
+            seg_shm_raw is not None and seg_shm_tmp is not None
+        ):
+            rgba_full = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGBA)
+        if rgba_full is not None and shm_raw is not None and shm_tmp is not None:
+            write_shm_frame(rgba_full, shm_raw, shm_tmp)
+
+        if rgba_full is not None and seg_shm_raw is not None and seg_shm_tmp is not None:
+            rgba_cutout = build_cutout_rgba(
+                rgba_full=rgba_full,
+                segmentation_masks=segmentation_masks,
+                allowed_indices=in_zone_indices,
+                threshold=args.threshold,
+                feather_px=args.feather,
+                inplace=True,
+            )
+            write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
+    else:
+        if args.keep_act2_full_cutouts:
+            rgba_full = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGBA)
+            rgba_cutout = build_cutout_rgba(
+                rgba_full=rgba_full,
+                segmentation_masks=segmentation_masks,
+                allowed_indices=in_zone_indices,
+                threshold=args.threshold,
+                feather_px=args.feather,
+            )
+            if shm_raw is not None and shm_tmp is not None:
+                write_shm_frame(rgba_cutout, shm_raw, shm_tmp)
+            if seg_shm_raw is not None and seg_shm_tmp is not None:
+                write_shm_frame(rgba_cutout, seg_shm_raw, seg_shm_tmp)
+            canvas, person_meta = build_person_canvas(rgba_cutout)
+        else:
+            canvas, person_meta = build_person_canvas_from_frame(
+                frame_bgr=clean_frame,
+                segmentation_masks=segmentation_masks,
+                allowed_indices=in_zone_indices,
+                threshold=args.threshold,
+                feather_px=args.feather,
+            )
         if person_shm_raw is not None and person_shm_tmp is not None:
             write_shm_frame(canvas, person_shm_raw, person_shm_tmp)
 
@@ -522,6 +581,7 @@ def run(args: argparse.Namespace) -> int:
         start_ns = time.monotonic_ns()
         last_ts_ms = 0
         read_failures = 0
+        profiler = PipelineProfiler(args.profile)
 
         print(f"Modelo: {model_path}")
         print(f"Zona fisica: {ui.zone_width_m:.2f}m x {ui.zone_length_m:.2f}m")
@@ -539,6 +599,7 @@ def run(args: argparse.Namespace) -> int:
 
         with create_landmarker(model_path, num_poses=args.num_poses) as landmarker:
             while cap.isOpened():
+                profiler.start("captura")
                 poll_udp_commands(recv_sock, ui)
 
                 reused_frame = None
@@ -549,6 +610,7 @@ def run(args: argparse.Namespace) -> int:
                     (True, reused_frame) if reused_frame is not None else cap.read()
                 )
                 if not ret or frame is None:
+                    profiler.stop("captura")
                     read_failures += 1
                     if read_failures >= MAX_CONSECUTIVE_READ_FAILURES:
                         print("Error: la fuente de video dejo de responder.", file=sys.stderr)
@@ -556,7 +618,9 @@ def run(args: argparse.Namespace) -> int:
                     time.sleep(0.02)
                     continue
                 read_failures = 0
+                profiler.stop("captura")
 
+                profiler.start("preparacion")
                 clean_frame = prepare_clean_frame(
                     frame,
                     width=args.width,
@@ -568,21 +632,27 @@ def run(args: argparse.Namespace) -> int:
                 )
                 rgb = cv2.cvtColor(inference_frame, cv2.COLOR_BGR2RGB)
                 mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                profiler.stop("preparacion")
 
                 now_ms = (time.monotonic_ns() - start_ns) // 1_000_000
                 if now_ms <= last_ts_ms:
                     now_ms = last_ts_ms + 1
                 last_ts_ms = now_ms
 
+                profiler.start("inferencia")
                 result = landmarker.detect_for_video(mp_image, now_ms)
+                profiler.stop("inferencia")
 
+                profiler.start("poses_ui")
                 display_frame = clean_frame.copy() if not args.headless else None
                 minimap = create_minimap() if not args.headless else None
 
                 poses_payload, in_zone_indices = _process_detections(
                     result, ui, args, tracked_poses, display_frame, minimap
                 )
+                profiler.stop("poses_ui")
 
+                profiler.start("salidas_shm")
                 person_meta = _write_shm_outputs(
                     clean_frame,
                     result.segmentation_masks,
@@ -591,7 +661,9 @@ def run(args: argparse.Namespace) -> int:
                     in_zone_indices,
                     shm_paths,
                 )
+                profiler.stop("salidas_shm")
 
+                profiler.start("udp")
                 send_udp_payload(
                     send_sock,
                     godot_addr,
@@ -625,12 +697,16 @@ def run(args: argparse.Namespace) -> int:
                     ui.mark_calibration_sent()
                 else:
                     ui.pending_send_calib = False
+                profiler.stop("udp")
 
+                profiler.start("ventana")
                 if display_frame is not None and minimap is not None:
                     draw_calibration_ui(display_frame, minimap, ui)
                     cv2.imshow(window_name, display_frame)
                     if not _handle_keypress(cv2.waitKey(1) & 0xFF, ui):
                         break
+                profiler.stop("ventana")
+                profiler.frame_done()
 
     except KeyboardInterrupt:
         print("\nDetenido por el usuario.")
@@ -718,6 +794,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=DEFAULT_FPS,
         help=f"FPS objetivo de la camara (por defecto {DEFAULT_FPS}).",
+    )
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="Muestra cada 5 s FPS y percentiles de tiempo por etapa.",
+    )
+    parser.add_argument(
+        "--keep-act2-full-cutouts",
+        action="store_true",
+        help="También escribe los cutouts de tamaño completo de Acto 2 (compatibilidad/debug).",
     )
     parser.add_argument(
         "--no-mjpg",
