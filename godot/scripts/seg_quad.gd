@@ -16,6 +16,7 @@ class_name SegQuad
 @export var shm_path: String = "/dev/shm/ar_seg.raw"
 @export var frame_width: int = 1280
 @export var frame_height: int = 720
+@export var size_meta_path: String = "/dev/shm/ar_frame.size"
 
 @export_group("Profundidad")
 @export var depth_default: float = 2.2
@@ -49,7 +50,7 @@ func _ready() -> void:
 	alpha_scissor_threshold = alpha_threshold
 	texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 
-	_shm = ShmTexture.new(shm_path, frame_width, frame_height)
+	_shm = ShmTexture.new(shm_path, frame_width, frame_height, size_meta_path)
 	texture = _shm.texture
 
 	_current_depth = depth_default
@@ -60,6 +61,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _shm != null:
 		_shm.update()
+		if frame_height != _shm.height:
+			frame_width = _shm.width
+			frame_height = _shm.height
 
 	if _has_target:
 		var weight := 1.0 - exp(-depth_smoothing * delta)

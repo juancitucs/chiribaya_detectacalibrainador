@@ -21,6 +21,7 @@ class_name Act1Controller
 @export var runner_dog_scale: float = 0.015
 
 @onready var ar_viewport: SubViewport = $AR3DLayer/SubViewportContainer/ARViewport
+@onready var camera_feed: ARCameraFeed = $BackgroundLayer/CameraFeed
 @onready var world_3d: Node3D = $AR3DLayer/SubViewportContainer/ARViewport/World3D
 @onready var cam: Camera3D = $AR3DLayer/SubViewportContainer/ARViewport/World3D/Camera3D
 @onready var seg_quad: SegQuad = $AR3DLayer/SubViewportContainer/ARViewport/World3D/Camera3D/SegQuad
@@ -41,6 +42,9 @@ var current_acto: int = 1
 func _ready() -> void:
 	if ar_viewport:
 		ar_viewport.transparent_bg = true
+	if camera_feed:
+		camera_feed.frame_size_changed.connect(_on_frame_size_changed)
+		_on_frame_size_changed(Vector2i(camera_feed.frame_width, camera_feed.frame_height))
 	if calib_ui_layer:
 		calib_ui_layer.visible = false
 	if listen_button:
@@ -63,6 +67,11 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_stop_udp_listener()
+
+
+func _on_frame_size_changed(size: Vector2i) -> void:
+	if ar_viewport and size.x > 0 and size.y > 0:
+		ar_viewport.size = size
 
 
 func _process(_delta: float) -> void:

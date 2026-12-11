@@ -28,6 +28,7 @@ from .config import (
     DEFAULT_CALIB_PORT,
     DEFAULT_CAMERA_INDEX,
     DEFAULT_FPS,
+    DEFAULT_FRAME_SIZE_PATH,
     DEFAULT_GODOT_IP,
     DEFAULT_GODOT_PORT,
     DEFAULT_HEIGHT,
@@ -37,6 +38,8 @@ from .config import (
     DEFAULT_SEG_SHM_RAW,
     DEFAULT_SHM_RAW,
     DEFAULT_WIDTH,
+    MAX_CAMERA_HEIGHT,
+    MAX_CAMERA_WIDTH,
     DEFAULT_ZONE_LENGTH_M,
     DEFAULT_ZONE_WIDTH_M,
     MAP_SIZE,
@@ -141,12 +144,13 @@ def _select_initial_camera(
     else:
         default_cam = DEFAULT_CAMERA_INDEX
 
-    if args.ask_camera and not args.headless and cameras:
+    should_ask = args.ask_camera is not False
+    if should_ask and not args.headless and cameras:
         return prompt_camera_choice(
             cameras,
             default_cam,
-            args.width,
-            args.height,
+            args.width or MAX_CAMERA_WIDTH,
+            args.height or MAX_CAMERA_HEIGHT,
             args.fps,
             use_mjpg=not args.no_mjpg,
         )
@@ -162,8 +166,8 @@ def _handle_camera_switch(
         return cap, None
 
     ui.cameras = discover_cameras(
-        target_width=args.width,
-        target_height=args.height,
+        target_width=(args.width if args.resize_output else MAX_CAMERA_WIDTH),
+        target_height=(args.height if args.resize_output else MAX_CAMERA_HEIGHT),
         target_fps=args.fps,
         use_mjpg=not args.no_mjpg,
     )
@@ -186,8 +190,8 @@ def _handle_camera_switch(
 
     new_cap = open_camera(
         camera_index=target_idx,
-        width=args.width,
-        height=args.height,
+        width=(args.width if args.resize_output else MAX_CAMERA_WIDTH),
+        height=(args.height if args.resize_output else MAX_CAMERA_HEIGHT),
         fps=args.fps,
         use_mjpg=not args.no_mjpg,
     )
@@ -443,6 +447,8 @@ def _open_input_source(
     camera_index: int,
 ) -> object | None:
     if args.sim:
+        args.width = args.width or DEFAULT_WIDTH
+        args.height = args.height or DEFAULT_HEIGHT
         print(f"Modo simulacion sin camara ({args.width}x{args.height} @ {args.fps}fps)")
         return SimCameraCapture(args.width, args.height, args.fps)
 
@@ -454,13 +460,19 @@ def _open_input_source(
         if not cap.isOpened():
             print(f"Error: no se pudo abrir el video '{args.video}'.", file=sys.stderr)
             return None
+        if args.width is None:
+            args.width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        if args.height is None:
+            args.height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        args.width = args.width or DEFAULT_WIDTH
+        args.height = args.height or DEFAULT_HEIGHT
         print(f"Usando video en bucle: {args.video}")
         return cap
 
     cap = open_camera(
         camera_index=camera_index,
-        width=args.width,
-        height=args.height,
+        width=args.width or MAX_CAMERA_WIDTH,
+        height=args.height or MAX_CAMERA_HEIGHT,
         fps=args.fps,
         use_mjpg=not args.no_mjpg,
     )
@@ -473,14 +485,22 @@ def _open_input_source(
             file=sys.stderr,
         )
         return None
+    if args.width is None:
+        args.width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or MAX_CAMERA_WIDTH
+    if args.height is None:
+        args.height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or MAX_CAMERA_HEIGHT
     return cap
 
 
 def run(args: argparse.Namespace) -> int:
+    if (args.width is None) != (args.height is None):
+        print("Error: --width y --height deben indicarse juntos.", file=sys.stderr)
+        return 2
+    args.resize_output = args.width is not None
     if args.list_cameras:
         cameras = discover_cameras(
-            target_width=args.width,
-            target_height=args.height,
+            target_width=args.width or MAX_CAMERA_WIDTH,
+            target_height=args.height or MAX_CAMERA_HEIGHT,
             target_fps=args.fps,
             use_mjpg=not args.no_mjpg,
         )
@@ -515,8 +535,8 @@ def run(args: argparse.Namespace) -> int:
     camera_index = args.camera if args.camera is not None else DEFAULT_CAMERA_INDEX
     if not args.sim and args.video is None:
         cameras = discover_cameras(
-            target_width=args.width,
-            target_height=args.height,
+            target_width=args.width or MAX_CAMERA_WIDTH,
+            target_height=args.height or MAX_CAMERA_HEIGHT,
             target_fps=args.fps,
             use_mjpg=not args.no_mjpg,
         )
@@ -528,6 +548,10 @@ def run(args: argparse.Namespace) -> int:
     cap = _open_input_source(args, cameras, camera_index)
     if cap is None:
         return 1
+
+    size_meta_tmp = args.size_meta_path.with_suffix(args.size_meta_path.suffix + ".tmp")
+    size_meta_tmp.write_text(f"{args.width} {args.height}\n", encoding="ascii")
+    size_meta_tmp.replace(args.size_meta_path)
 
     recv_sock: socket.socket | None = None
     send_sock: socket.socket | None = None
@@ -618,6 +642,12 @@ def run(args: argparse.Namespace) -> int:
                     time.sleep(0.02)
                     continue
                 read_failures = 0
+                frame_height, frame_width = frame.shape[:2]
+                if (frame_width, frame_height) != (args.width, args.height) and not args.resize_output:
+                    args.width, args.height = frame_width, frame_height
+                    ui.set_frame_size(frame_width, frame_height)
+                    size_meta_tmp.write_text(f"{frame_width} {frame_height}\n", encoding="ascii")
+                    size_meta_tmp.replace(args.size_meta_path)
                 profiler.stop("captura")
 
                 profiler.start("preparacion")
@@ -712,6 +742,8 @@ def run(args: argparse.Namespace) -> int:
         print("\nDetenido por el usuario.")
     finally:
         cap.release()
+        args.size_meta_path.unlink(missing_ok=True)
+        size_meta_tmp.unlink(missing_ok=True)
         if not args.headless:
             cv2.destroyAllWindows()
         if recv_sock is not None:
@@ -740,7 +772,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--camera",
         type=int,
         default=None,
-        help="Indice de camara OpenCV (si se omite, elige automaticamente la mejor activa).",
+        help="Indice OpenCV; si se omite pregunta cuando hay varias camaras activas.",
     )
     parser.add_argument(
         "--list-cameras",
@@ -749,13 +781,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--ask-camera",
+        dest="ask_camera",
         action="store_true",
-        help="Pregunta por consola que camara usar al iniciar.",
+        default=None,
+        help="Pregunta por consola incluso cuando hay una sola camara activa.",
     )
     parser.add_argument(
+        "--auto-camera",
         "--no-ask-camera",
-        action="store_true",
-        help=argparse.SUPPRESS,
+        dest="ask_camera",
+        action="store_false",
+        help="No preguntar al iniciar; seleccionar automaticamente.",
     )
     parser.add_argument(
         "--video",
@@ -771,14 +807,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--width",
         type=int,
-        default=DEFAULT_WIDTH,
-        help=f"Ancho del frame (por defecto {DEFAULT_WIDTH}).",
+        default=None,
+        help="Ancho de salida; por defecto se conserva el tamaño nativo de la fuente.",
     )
     parser.add_argument(
         "--height",
         type=int,
-        default=DEFAULT_HEIGHT,
-        help=f"Alto del frame (por defecto {DEFAULT_HEIGHT}).",
+        default=None,
+        help="Alto de salida; debe usarse junto con --width.",
     )
     parser.add_argument(
         "--inference-scale",
@@ -788,6 +824,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "Escala de la imagen enviada a MediaPipe, independiente de la captura "
             "(por defecto 0.5; usa 1.0 para resolución completa)."
         ),
+    )
+    parser.add_argument(
+        "--size-meta-path",
+        type=Path,
+        default=DEFAULT_FRAME_SIZE_PATH,
+        help="Archivo con el ancho y alto reales para Godot.",
     )
     parser.add_argument(
         "--fps",

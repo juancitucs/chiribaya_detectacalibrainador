@@ -16,12 +16,15 @@ DEFAULT_CALIB_FILE = Path(__file__).resolve().parent.parent / ".ar_calibration.j
 DEFAULT_SHM_RAW = Path("/dev/shm/ar_frame.raw")
 DEFAULT_SEG_SHM_RAW = Path("/dev/shm/ar_seg.raw")
 DEFAULT_PERSON_SHM_RAW = Path("/dev/shm/ar_person.raw")
+DEFAULT_FRAME_SIZE_PATH = Path("/dev/shm/ar_frame.size")
 
 PERSON_CANVAS = 512
 PERSON_MARGIN = 0.96
 
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 720
+MAX_CAMERA_WIDTH = 1920
+MAX_CAMERA_HEIGHT = 1080
 DEFAULT_FPS = 30
 DEFAULT_CAMERA_INDEX = 2
 

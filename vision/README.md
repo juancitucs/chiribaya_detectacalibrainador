@@ -27,7 +27,8 @@ vision/
 
 1. **Acto 1 (por defecto)**:
    - Escribe la **cámara completa limpia** (sin UI ni guías de calibración) en
-     `/dev/shm/ar_frame.raw` (`1280x720` RGBA).
+     `/dev/shm/ar_frame.raw` (native resolution negotiated with the camera) and
+     `/dev/shm/ar_frame.size` (width and height consumed by Godot).
    - Escribe la **silueta segmentada** (fondo transparente) en `/dev/shm/ar_seg.raw`
      para que Godot superponga a la persona como `Sprite3D` (`SegQuad`) y el perro
      pueda pasar por delante o por detrás.
@@ -128,7 +129,11 @@ Opciones principales de CLI (`uv run main.py --help` para ver todas):
 - `--sim` / `--video RUTA`: ejecuta sin cámara física (personas simuladas) o con un video en bucle.
 - `--zone-width W --zone-length L`: fija medidas del rectángulo en metros.
 - `--picker` / `--default-calib`: fuerza el picker vacío desde cero o el trapecio por defecto ignorando la calibración guardada.
-- `--ask-camera` / `--ask-zone`: activa las preguntas interactivas por consola al iniciar.
+- El inicio muestra el selector de cámara; `--camera N` selecciona una directamente y
+  `--auto-camera` omite la pregunta. Si la consola no es interactiva, usa la cámara activa preferida.
+- La captura solicita hasta `1920x1080 @ 30 FPS` y conserva las dimensiones negociadas.
+  `--width W --height H` fija el tamaño de salida y redimensiona si hace falta.
+- `--ask-camera` fuerza el selector / `--ask-zone` solicita las medidas de zona por consola.
 - `--auto-send-calib`: envía calibración por UDP `9997` automáticamente al modificar las esquinas.
 - `--acto {1,2}` / `--headless`: inicia en Acto 1 o 2 y opcionalmente sin ventana OpenCV.
 

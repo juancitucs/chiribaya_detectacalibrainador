@@ -142,6 +142,17 @@ class UnifiedARState:
         self.status_message = msg
         self.status_message_ts = time.monotonic()
 
+    def set_frame_size(self, width: int, height: int) -> None:
+        if width <= 0 or height <= 0 or (width, height) == (self.width, self.height):
+            return
+        scale_x = width / self.width
+        scale_y = height / self.height
+        self.points = [[x * scale_x, y * scale_y] for x, y in self.points]
+        if self.focal_manual and self.focal_px is not None:
+            self.focal_px *= scale_x
+        self.width, self.height = width, height
+        self.recalculate_calibration()
+
     def reset_default_points(self) -> None:
         pts = DEFAULT_SRC_NORM.copy()
         pts[:, 0] *= float(self.width)

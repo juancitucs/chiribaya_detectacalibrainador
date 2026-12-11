@@ -251,6 +251,13 @@ class TestUIAndCLI(unittest.TestCase):
         mapped = ui.pixel_to_map(float(px[0]), float(px[1]))
         self.assertIsNotNone(mapped)
 
+        old_points = [point.copy() for point in ui.points]
+        ui.set_frame_size(1920, 1080)
+        self.assertEqual((ui.width, ui.height), (1920, 1080))
+        for before, after in zip(old_points, ui.points):
+            self.assertAlmostEqual(after[0], before[0] * 1.5)
+            self.assertAlmostEqual(after[1], before[1] * 1.5)
+
         # Dragging into a self-intersecting bowtie must clear stale calibration.
         ui.points[1], ui.points[2] = ui.points[2], ui.points[1]
         ui.recalculate_calibration()
@@ -263,6 +270,14 @@ class TestUIAndCLI(unittest.TestCase):
         self.assertTrue(args.headless)
         self.assertEqual(args.acto, 2)
         self.assertFalse(args.keep_act2_full_cutouts)
+        self.assertIsNone(args.width)
+        self.assertIsNone(args.height)
+        self.assertIsNone(args.ask_camera)
+
+        auto_args = parse_args(["--sim", "--auto-camera"])
+        self.assertFalse(auto_args.ask_camera)
+        fixed_args = parse_args(["--width", "1920", "--height", "1080"])
+        self.assertEqual((fixed_args.width, fixed_args.height), (1920, 1080))
 
         sim = SimCameraCapture(320, 240, fps=60)
         self.assertTrue(sim.isOpened())

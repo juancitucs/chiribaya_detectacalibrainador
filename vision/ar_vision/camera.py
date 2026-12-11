@@ -372,6 +372,9 @@ class VideoFileCapture:
     def isOpened(self) -> bool:
         return self._cap.isOpened()
 
+    def get(self, prop: int) -> float:
+        return float(self._cap.get(prop))
+
     def read(self) -> tuple[bool, np.ndarray | None]:
         if not self._cap.isOpened():
             return False, None
