@@ -48,6 +48,8 @@ precisión de segmentación.
 
 Ver [vision/README.md](vision/README.md) para la interfaz de calibración 3D/2D, los actos, el selector de cámara y el protocolo UDP.
 
+La guía técnica visual del pipeline de realidad aumentada está en [docs/realidad-aumentada](docs/realidad-aumentada/README.md).
+
 **2. Experiencia Godot**
 
 ```bash

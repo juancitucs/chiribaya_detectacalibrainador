@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="390" viewBox="0 0 1200 390" role="img" aria-labelledby="title desc">
+  <title id="title">Ejemplo esquemático de segmentación de persona</title>
+  <desc id="desc">Frame de cámara, máscara de confianza en escala de grises y recorte RGBA con transparencia.</desc>
+  <defs>
+    <linearGradient id="wall" x2="0" y2="1"><stop stop-color="#dce8ea"/><stop offset="1" stop-color="#aab8bc"/></linearGradient>
+    <linearGradient id="shirt" x2="0" y2="1"><stop stop-color="#c78e78"/><stop offset="1" stop-color="#805b54"/></linearGradient>
+    <pattern id="checker" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="12" height="12" fill="#d8dde2"/><rect x="12" y="12" width="12" height="12" fill="#d8dde2"/><rect x="12" width="12" height="12" fill="#f3f5f6"/><rect y="12" width="12" height="12" fill="#f3f5f6"/></pattern>
+    <filter id="soft"><feGaussianBlur stdDeviation="2.2"/></filter>
+    <g id="person">
+      <ellipse cx="150" cy="57" rx="31" ry="39" fill="#bd8b76"/>
+      <path d="M118 91 Q150 77 182 91 L207 112 226 183 201 197 195 151 205 268 95 268 105 151 99 197 74 183 94 112Z" fill="url(#shirt)"/>
+      <path d="M111 263 L149 263 144 370 103 370Z M153 263 190 263 199 370 159 370Z" fill="#454d58"/>
+    </g>
+    <g id="silhouette" fill="white">
+      <ellipse cx="150" cy="57" rx="31" ry="39"/>
+      <path d="M118 91 Q150 77 182 91 L207 112 226 183 201 197 195 151 205 268 95 268 105 151 99 197 74 183 94 112Z"/>
+      <path d="M111 263 L149 263 144 370 103 370Z M153 263 190 263 199 370 159 370Z"/>
+    </g>
+  </defs>
+  <rect width="1200" height="390" rx="18" fill="#101820"/>
+  <g font-family="sans-serif" fill="#eaf1f4">
+    <text x="35" y="38" font-size="17" font-weight="700">1 · FRAME RGB</text>
+    <text x="420" y="38" font-size="17" font-weight="700">2 · CONFIANZA DE MÁSCARA</text>
+    <text x="810" y="38" font-size="17" font-weight="700">3 · RGBA PARA GODOT</text>
+  </g>
+  <g transform="translate(30 55)">
+    <rect width="340" height="305" rx="8" fill="url(#wall)"/>
+    <path d="M15 0V305 M320 0V305" stroke="#f2f5f6" stroke-width="5" opacity=".4"/>
+    <use href="#person" transform="translate(20 -2) scale(.99 .8)"/>
+    <rect y="263" width="340" height="42" fill="#78867c" opacity=".45"/>
+  </g>
+  <g transform="translate(420 55)">
+    <rect width="340" height="305" rx="8" fill="#243039"/>
+    <use href="#silhouette" transform="translate(20 -2) scale(.99 .8)" fill="#fff" filter="url(#soft)" opacity=".45"/>
+    <use href="#silhouette" transform="translate(20 -2) scale(.99 .8)"/>
+    <path d="M8 210H332" stroke="#54d6b0" stroke-dasharray="7 7" opacity=".6"/>
+    <text x="14" y="290" fill="#b6c4cc" font-family="sans-serif" font-size="13">blanco = persona · gris = borde incierto · negro = fondo</text>
+  </g>
+  <g transform="translate(810 55)">
+    <rect width="340" height="305" rx="8" fill="url(#checker)"/>
+    <use href="#person" transform="translate(20 -2) scale(.99 .8)"/>
+    <use href="#silhouette" transform="translate(20 -2) scale(.99 .8)" fill="none" stroke="#6ce0bb" stroke-width="2.5" opacity=".9"/>
+    <text x="12" y="290" fill="#26333b" font-family="sans-serif" font-size="13" font-weight="700">RGB original + canal alfa derivado</text>
+  </g>
+</svg>
