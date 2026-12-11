@@ -320,6 +320,16 @@ def prepare_clean_frame(
     return np.ascontiguousarray(frame)
 
 
+def prepare_inference_frame(frame: np.ndarray, scale: float) -> np.ndarray:
+    """Downscale a camera frame for vision inference without changing its source."""
+    if scale >= 1.0:
+        return frame
+
+    height, width = frame.shape[:2]
+    target_size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    return cv2.resize(frame, target_size, interpolation=cv2.INTER_AREA)
+
+
 class SimCameraCapture:
     """Synthetic frame generator for camera-less development (--sim)."""
 

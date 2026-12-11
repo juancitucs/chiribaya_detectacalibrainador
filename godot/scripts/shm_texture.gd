@@ -1,8 +1,7 @@
 extends RefCounted
 class_name ShmTexture
 
-## Carga un archivo .raw RGBA desde /dev/shm en una ImageTexture reutilizable.
-## Reutiliza Image/ImageTexture para no asignar memoria en cada frame.
+## Actualiza una ImageTexture desde un buffer RGBA compartido.
 
 var path: String
 var width: int

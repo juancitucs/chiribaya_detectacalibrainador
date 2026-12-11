@@ -1,24 +1,13 @@
 extends Sprite3D
 class_name PersonSprite
 
-## Persona del Acto 2: un unico Sprite3D que muestra el recorte ya preparado
-## por Python en /dev/shm/ar_person.raw (canvas cuadrado de 512x512, persona
-## centrada y con los pies en el borde inferior).
-##
-## Python envia en el JSON `person = {visible, fill, aspect}`:
-##   fill   = alto de la persona / 512  -> alto del canvas = 1.7 / fill
-##   aspect = ancho / alto de la persona
-##
-## El sprite se ancla en los pies (position.y = alto/2), se orienta solo en Y
-## (billboard) y proyecta sombra de silueta con ALPHA_CUT_DISCARD. No tiene
-## colision: la aldea es puro decorado.
+## Sprite 3D de la persona segmentada, anclado en los pies y con sombra de silueta.
 
 const CANVAS := 512
 
 @export var shm_path: String = "/dev/shm/ar_person.raw"
 @export var person_height: float = 1.7
 @export var alpha_threshold: float = 0.5
-## Si la persona viene muy recortada por el borde, no la agrandamos sin limite.
 @export_range(0.05, 1.0) var fill_min: float = 0.35
 
 var _shm: ShmTexture
@@ -60,5 +49,4 @@ func set_person(is_visible: bool, fill: float, _aspect: float) -> void:
 func _apply_size() -> void:
 	var canvas_h := person_height / _fill
 	pixel_size = canvas_h / float(CANVAS)
-	# Subimos medio canvas para que los pies queden en el origen del PathFollow3D.
 	position = Vector3(0.0, canvas_h * 0.5, 0.0)

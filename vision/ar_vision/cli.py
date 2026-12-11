@@ -20,6 +20,7 @@ from .camera import (
     discover_cameras,
     open_camera,
     prepare_clean_frame,
+    prepare_inference_frame,
     prompt_camera_choice,
 )
 from .config import (
@@ -562,7 +563,10 @@ def run(args: argparse.Namespace) -> int:
                     height=args.height,
                     flip=not args.no_flip and not args.sim,
                 )
-                rgb = cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGB)
+                inference_frame = prepare_inference_frame(
+                    clean_frame, args.inference_scale
+                )
+                rgb = cv2.cvtColor(inference_frame, cv2.COLOR_BGR2RGB)
                 mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
                 now_ms = (time.monotonic_ns() - start_ns) // 1_000_000
@@ -699,6 +703,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=DEFAULT_HEIGHT,
         help=f"Alto del frame (por defecto {DEFAULT_HEIGHT}).",
+    )
+    parser.add_argument(
+        "--inference-scale",
+        type=float,
+        default=0.5,
+        help=(
+            "Escala de la imagen enviada a MediaPipe, independiente de la captura "
+            "(por defecto 0.5; usa 1.0 para resolución completa)."
+        ),
     )
     parser.add_argument(
         "--fps",
@@ -871,7 +884,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_MODEL_PATH,
         help=f"Ruta del modelo .task (por defecto {DEFAULT_MODEL_PATH}).",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not 0.25 <= args.inference_scale <= 1.0:
+        parser.error("--inference-scale debe estar entre 0.25 y 1.0.")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -37,7 +37,13 @@ uv run main.py --sim            # probar sin cámara física (clic en la zona pa
 uv run main.py --video demo.mp4 # probar con un video en bucle
 uv run main.py --picker         # empezar marcando las 4 esquinas desde cero
 uv run main.py --list-cameras   # ver cámaras detectadas
+uv run main.py --width 1920 --height 1080 --fps 30 --inference-scale 0.5
 ```
+
+`--inference-scale` reduce solo el frame enviado a MediaPipe; la cámara y la
+imagen compartida con Godot mantienen su resolución. El valor `0.5` convierte
+1080p a 960×540 para inferencia; usa `1.0` si necesitas priorizar al máximo la
+precisión de segmentación.
 
 Ver [vision/README.md](vision/README.md) para la interfaz de calibración 3D/2D, los actos, el selector de cámara y el protocolo UDP.
 
